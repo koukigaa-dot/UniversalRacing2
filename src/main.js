@@ -1,6 +1,7 @@
 import { SoundEngine } from './audio/SoundEngine.js';
 import { buildTrackSamples } from './circuits/CircuitData.js';
 import { TrackCollider } from './circuits/TrackCollider.js';
+import { TCS_LEVELS } from './config/defaults.js';
 import { InputManager } from './core/InputManager.js';
 import { SceneManager } from './core/SceneManager.js';
 import { StateManager } from './core/StateManager.js';
@@ -21,6 +22,8 @@ class GameApp {
     this.trackCollider = null;
     this.lastGear = 1;
     this.revPreviewState = null;
+    this.lowFuelWarned = false;
+    this.emptyFuelWarned = false;
 
     this.ui = new UIManager(this.state, this.input, {
       onStartSession: () => this.startDrivingSession(),
@@ -92,6 +95,8 @@ class GameApp {
     this.vehicle.reset(spawn.pos, spawn.heading, spawn.trackHint);
     this.sceneManager.snapCameraToTarget(this.vehicle.root);
     this.lastGear = 1;
+    this.lowFuelWarned = false;
+    this.emptyFuelWarned = false;
   }
 
   _bindStateHooks() {
@@ -154,6 +159,16 @@ class GameApp {
       );
       this.ui.showToast(`カメラ切替: ${mode.name}`);
     });
+
+    // TCS quick-cycle toggle (Default: T)
+    this.input.onAction('tcs', () => {
+      if (this.state.isPaused()) return;
+      const cur = this.state.carSetup.tcsLevel ?? 2;
+      const next = (cur + 1) % 6;
+      this.state.updateCarSetup({ tcsLevel: next });
+      const spec = TCS_LEVELS[next] || TCS_LEVELS[0];
+      this.ui.showToast(`TCS: ${spec.label} (${spec.short})`);
+    });
   }
 
   startDrivingSession() {
@@ -181,6 +196,8 @@ class GameApp {
       this.vehicle.reset(spawn.pos, spawn.heading, spawn.trackHint);
       this.sceneManager.snapCameraToTarget(this.vehicle.root);
       this.lastGear = 1;
+      this.lowFuelWarned = false;
+      this.emptyFuelWarned = false;
     }
     this.ui.showToast('セッションをリスタートしました');
   }
@@ -271,16 +288,27 @@ class GameApp {
           this.ui.showToast(`LAP ${lapInfo.lapCount - 1} 完了: ${this._formatTimeShort(lapInfo.completedTime)}`);
         }
 
-        // Pit box service: slowing inside pit box swaps to fresh tires automatically
+        // Pit box service: slowing inside pit box swaps to fresh tires and refuels automatically
         if (
           telemetry.surfaceSample.inPitBox &&
           telemetry.speedKmh < 85 &&
           this.trackCollider.pitServiceCooldown <= 0
         ) {
           this.vehicle.servicePitTires();
+          this.lowFuelWarned = false;
+          this.emptyFuelWarned = false;
           this.trackCollider.pitServiceCooldown = 15;
-          this.ui.showToast('PIT SERVICE: タイヤ交換＆温度リフレッシュ完了');
+          this.ui.showToast('PIT SERVICE: タイヤ交換＆燃料満タン給油完了');
         }
+      }
+
+      // Low fuel & empty fuel alerts
+      if (!this.lowFuelWarned && telemetry.fuelFraction <= 0.15 && telemetry.fuelL > 0.05) {
+        this.lowFuelWarned = true;
+        this.ui.showToast('FUEL WARNING: 残燃料 15% 以下 — ピットインで給油可能');
+      } else if (!this.emptyFuelWarned && telemetry.fuelL <= 0.05) {
+        this.emptyFuelWarned = true;
+        this.ui.showToast('FUEL EMPTY: 燃料切れ！ピットボックスで給油してください');
       }
 
       this.sceneManager.updateCamera(dt, this.vehicle.root, 'driving', telemetry.speedKmh, this.vehicle.visualSpec);

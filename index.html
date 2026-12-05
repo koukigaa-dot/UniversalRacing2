@@ -173,6 +173,7 @@
       <div class="gt-top-right">
         <div class="gt-hint-bar">
           <button id="btn-hud-mute" class="gt-audio-btn" title="サウンド ON/OFF">🔊 SOUND</button>
+          <span class="gt-key-hint"><kbd id="hint-key-tcs">T</kbd> TCS</span>
           <span class="gt-key-hint"><kbd id="hint-key-garage">G</kbd> GARAGE</span>
           <span class="gt-key-hint"><kbd id="hint-key-pause">BS</kbd> PAUSE</span>
           <span class="gt-key-hint"><kbd id="hint-key-camera">C</kbd> <span id="hud-camera-name">CHASE</span></span>
@@ -223,6 +224,23 @@
               <div class="gt-tire-pos">RR</div>
             </div>
           </div>
+        </div>
+      </div>
+
+      <div class="gt-fuel-panel" id="hud-fuel-panel">
+        <div class="gt-fuel-header">
+          <span class="gt-panel-tag">FUEL</span>
+          <span id="hud-fuel-pct" class="gt-fuel-pct">100%</span>
+        </div>
+        <div class="gt-fuel-bar-track">
+          <div id="hud-fuel-bar" class="gt-fuel-bar-fill" style="width: 100%"></div>
+          <div class="gt-fuel-ticks">
+            <span></span><span></span><span></span>
+          </div>
+        </div>
+        <div class="gt-fuel-meta">
+          <span id="hud-fuel-liters">68.0 L</span>
+          <span id="hud-fuel-status" class="gt-fuel-status">E — F</span>
         </div>
       </div>
     </div>
@@ -292,6 +310,7 @@
         <!-- Bottom Status Strip: Steering indicator + Assists/Handbrake -->
         <div class="gt-steer-strip">
           <span id="hud-hb-lamp" class="gt-lamp">HB</span>
+          <span id="hud-tcs-lamp" class="gt-lamp gt-lamp-tcs">TCS 2</span>
           <div class="gt-steer-track">
             <div class="gt-steer-center-mark"></div>
             <div id="hud-steer-dot" class="gt-steer-dot"></div>

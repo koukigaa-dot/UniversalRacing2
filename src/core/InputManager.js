@@ -112,8 +112,15 @@ export class InputManager {
   }
 
   _isTypingInInput(event) {
-    const tag = event.target?.tagName;
-    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+    const el = event.target;
+    if (!el) return false;
+    const tag = el.tagName;
+    if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    if (tag === 'INPUT') {
+      // Ignore hidden modal inputs so lingering focus never blocks driving controls
+      return !el.closest('.hidden');
+    }
+    return false;
   }
 
   _onKeyDown(event) {

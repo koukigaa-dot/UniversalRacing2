@@ -148,6 +148,7 @@ export class VehicleController {
 
   servicePitTires() {
     this.physics.tires.reset();
+    this.physics.refuel();
   }
 
   shiftUp() {

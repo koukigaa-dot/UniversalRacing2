@@ -73,11 +73,19 @@ export class SuspensionModel {
     this.cFront = 2 * Math.sqrt(this.kFront * mFrontCorner) * 0.68;
     this.cRear = 2 * Math.sqrt(this.kRear * mRearCorner) * 0.68;
 
-    // Anti-roll contribution proportional to axle spring rate (stiffer Hz -> higher roll stiffness share)
-    this.kRollFront = this.kFront * 1.35 * (this.trackWidth * this.trackWidth * 0.5);
-    this.kRollRear = this.kRear * 1.25 * (this.trackWidth * this.trackWidth * 0.5);
+    // Anti-roll contribution: front ARB tuned slightly stiffer relative to static weight ratio
+    // for stable high-speed cornering while still directly responding to front/rear Hz tuning.
+    this.kRollFront = this.kFront * 1.48 * (this.trackWidth * this.trackWidth * 0.5);
+    this.kRollRear = this.kRear * 1.22 * (this.trackWidth * this.trackWidth * 0.5);
     this.kRollTotal = this.kRollFront + this.kRollRear;
-    this.frontRollShare = this.kRollFront / Math.max(1, this.kRollTotal);
+    const freqRatioSq =
+      (this.setup.frontFreqHz * this.setup.frontFreqHz) /
+      Math.max(0.25, this.setup.rearFreqHz * this.setup.rearFreqHz);
+    const baseFrontArbBias = this.frontWeightRatio + 0.055;
+    const rawRollShare =
+      (baseFrontArbBias * freqRatioSq) /
+      (baseFrontArbBias * freqRatioSq + (1 - baseFrontArbBias));
+    this.frontRollShare = Math.max(0.32, Math.min(0.72, rawRollShare));
 
     // Pitch stiffness from front/rear springs
     const a = this.wheelbase * this.rearWeightRatio; // CG to front axle

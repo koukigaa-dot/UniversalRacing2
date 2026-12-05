@@ -92,6 +92,12 @@ export class UIManager {
     this.garageModal.setVisible(activeModal === 'garage');
     this.keyConfigModal.setVisible(activeModal === 'keyconfig');
 
+    if (screen === 'driving' && activeModal === null) {
+      if (document.activeElement && document.activeElement !== document.body) {
+        document.activeElement.blur();
+      }
+    }
+
     if (screen === 'circuit') {
       this.circuitSelect.syncDetails();
     }

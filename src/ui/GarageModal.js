@@ -3,6 +3,7 @@ import {
   DRIVETRAINS,
   ENGINE_LAYOUTS,
   ENGINE_TYPES,
+  TCS_LEVELS,
   TIRE_TYPES,
   VEHICLE_CATEGORIES,
   WHEEL_DESIGNS,
@@ -32,7 +33,7 @@ export class GarageModal {
     const resetBtn = document.getElementById('btn-garage-reset');
     if (resetBtn) {
       resetBtn.addEventListener('click', () => {
-        this.state.updateCarSetup(createDefaultCarSetup());
+        this.state.resetCurrentCategorySetup();
         this.render();
       });
     }
@@ -86,15 +87,19 @@ export class GarageModal {
   _renderVehicleTab(setup) {
     this.bodyEl.innerHTML = `
       <div class="garage-section">
-        <div class="garage-section-title"><span>車種カテゴリー（全9種）</span></div>
+        <div class="garage-section-title">
+          <span>車種カテゴリー（全9種）</span>
+          <small>車種ごとにチューニング自動保存</small>
+        </div>
         <div class="option-grid-3">
-          ${VEHICLE_CATEGORIES.map(
-            (v) => `
+          ${VEHICLE_CATEGORIES.map((v) => {
+            const saved = this.state.carSetupsByCategory?.[v.id] || createDefaultCarSetup(v.id);
+            return `
             <button class="choice-btn ${v.id === setup.categoryId ? 'active' : ''}" data-category="${v.id}">
               <strong>${v.name}</strong>
-              <small>${v.en} · ${v.baseMass} kg</small>
-            </button>`
-          ).join('')}
+              <small>${v.en} · ${v.baseMass} kg · ${saved.engineTypeId} / ${saved.drivetrain} / ${saved.tireId}</small>
+            </button>`;
+          }).join('')}
         </div>
       </div>
 
@@ -129,12 +134,7 @@ export class GarageModal {
 
     this.bodyEl.querySelectorAll('[data-category]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const cat = getCategoryById(btn.dataset.category);
-        this.state.updateCarSetup({
-          categoryId: cat.id,
-          downforceFront: Math.min(setup.downforceFront, cat.maxDownforceSetting),
-          downforceRear: Math.min(setup.downforceRear, cat.maxDownforceSetting),
-        });
+        this.state.selectCategory(btn.dataset.category);
         this.render();
       });
     });
@@ -233,6 +233,22 @@ export class GarageModal {
       </div>
 
       <div class="garage-section">
+        <div class="garage-section-title">
+          <span>トラクションコントロール（TCS）</span>
+          <small>走行中もキー操作で即時切替可能（初期キー: T）</small>
+        </div>
+        <div class="option-grid-6">
+          ${TCS_LEVELS.map(
+            (t) => `
+            <button class="choice-btn ${t.level === (setup.tcsLevel ?? 2) ? 'active' : ''}" data-tcs="${t.level}">
+              <strong>${t.label}</strong>
+              <small>${t.short}</small>
+            </button>`
+          ).join('')}
+        </div>
+      </div>
+
+      <div class="garage-section">
         <div class="garage-section-title"><span>トランスミッション段数（4速〜8速）</span></div>
         <div class="option-grid-5">
           ${[4, 5, 6, 7, 8]
@@ -284,6 +300,13 @@ export class GarageModal {
     this.bodyEl.querySelectorAll('[data-shift]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.state.updateCarSetup({ shiftMode: btn.dataset.shift });
+        this.render();
+      });
+    });
+
+    this.bodyEl.querySelectorAll('[data-tcs]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.state.updateCarSetup({ tcsLevel: Number(btn.dataset.tcs) });
         this.render();
       });
     });

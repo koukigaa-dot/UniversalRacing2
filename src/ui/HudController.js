@@ -27,6 +27,7 @@ export class HudController {
     this.elHintGarage = document.getElementById('hint-key-garage');
     this.elHintPause = document.getElementById('hint-key-pause');
     this.elHintCamera = document.getElementById('hint-key-camera');
+    this.elHintTcs = document.getElementById('hint-key-tcs');
 
     this.elShiftLights = document.getElementById('hud-shift-lights');
     this.shiftLeds = Array.from(this.elShiftLights.querySelectorAll('.shift-led'));
@@ -39,9 +40,16 @@ export class HudController {
     this.elBrakeBar = document.getElementById('hud-brake-bar');
     this.elThrottleBar = document.getElementById('hud-throttle-bar');
     this.elHbLamp = document.getElementById('hud-hb-lamp');
+    this.elTcsLamp = document.getElementById('hud-tcs-lamp');
     this.elSteerDot = document.getElementById('hud-steer-dot');
     this.elDfReadout = document.getElementById('hud-df-readout');
     this.elGLat = document.getElementById('hud-g-lat');
+
+    this.elFuelPanel = document.getElementById('hud-fuel-panel');
+    this.elFuelPct = document.getElementById('hud-fuel-pct');
+    this.elFuelBar = document.getElementById('hud-fuel-bar');
+    this.elFuelLiters = document.getElementById('hud-fuel-liters');
+    this.elFuelStatus = document.getElementById('hud-fuel-status');
 
     this.elCompound = document.getElementById('hud-tire-compound');
     this.elDriveBadge = document.getElementById('hud-drive-badge');
@@ -119,6 +127,7 @@ export class HudController {
     if (bindings.garage) this.elHintGarage.textContent = bindings.garage.label;
     if (bindings.pause) this.elHintPause.textContent = bindings.pause.label === 'BACKSPACE' ? 'BS' : bindings.pause.label;
     if (bindings.camera) this.elHintCamera.textContent = bindings.camera.label;
+    if (bindings.tcs && this.elHintTcs) this.elHintTcs.textContent = bindings.tcs.label;
   }
 
   update(telemetry, dt) {
@@ -139,9 +148,21 @@ export class HudController {
     this.elBrakeBar.style.height = `${Math.round(telemetry.brake * 100)}%`;
     this.elThrottleBar.style.height = `${Math.round(telemetry.throttle * 100)}%`;
     this.elHbLamp.classList.toggle('active', telemetry.handbrake > 0.2);
+
+    // TCS indicator lamp (OFF / Armed / Actively Intervening flash)
+    if (this.elTcsLamp) {
+      const tcsLv = telemetry.tcsLevel ?? 0;
+      this.elTcsLamp.textContent = tcsLv === 0 ? 'TCS OFF' : `TCS ${tcsLv}`;
+      this.elTcsLamp.classList.toggle('armed', tcsLv > 0 && !telemetry.tcsActive);
+      this.elTcsLamp.classList.toggle('intervening', Boolean(telemetry.tcsActive));
+    }
+
     const steerPct = 50 + telemetry.steer * 46;
     this.elSteerDot.style.left = `${steerPct.toFixed(1)}%`;
     this.elDfReadout.textContent = `DF ${Math.round(telemetry.downforceKg)}kg`;
+
+    // Fuel gauge indicator
+    this._updateFuel(telemetry.fuelL, telemetry.fuelCapacityL, telemetry.fuelFraction);
 
     // Lap timer
     this.elLapTime.textContent = this._formatLapTime(telemetry.lapTime);
@@ -253,6 +274,32 @@ export class HudController {
       ctx.beginPath();
       ctx.arc(cx, cy, 1.8, 0, Math.PI * 2);
       ctx.fill();
+    }
+  }
+
+  _updateFuel(fuelL, fuelCapacityL, fuelFraction) {
+    if (!this.elFuelPanel) return;
+    const frac = Math.max(0, Math.min(1, fuelFraction ?? 1));
+    const pct = Math.round(frac * 100);
+    const liters = Math.max(0, fuelL ?? 0);
+
+    this.elFuelPct.textContent = `${pct}%`;
+    this.elFuelBar.style.width = `${(frac * 100).toFixed(1)}%`;
+    this.elFuelLiters.textContent = `${liters.toFixed(1)} / ${Math.round(fuelCapacityL || 0)} L`;
+
+    const isCritical = frac <= 0.1;
+    const isLow = !isCritical && frac <= 0.25;
+    this.elFuelPanel.classList.toggle('critical', isCritical);
+    this.elFuelPanel.classList.toggle('low', isLow);
+
+    if (liters <= 0.05) {
+      this.elFuelStatus.textContent = 'EMPTY';
+    } else if (isCritical) {
+      this.elFuelStatus.textContent = 'PIT NOW';
+    } else if (isLow) {
+      this.elFuelStatus.textContent = 'LOW';
+    } else {
+      this.elFuelStatus.textContent = 'E — F';
     }
   }
 

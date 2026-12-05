@@ -11,6 +11,7 @@ export const KEYBIND_ACTIONS = [
   { id: 'pause', label: 'ポーズ', sub: 'Pause Menu', hold: false },
   { id: 'garage', label: 'ガレージ', sub: 'Open Garage (Instant Apply)', hold: false },
   { id: 'camera', label: 'カメラ切替', sub: 'Switch Camera View', hold: false },
+  { id: 'tcs', label: 'TCS切替', sub: 'Cycle Traction Control (0-5)', hold: false },
 ];
 
 export const DEFAULT_KEYBINDS = {
@@ -26,6 +27,7 @@ export const DEFAULT_KEYBINDS = {
   pause: { code: 'Backspace', key: 'Backspace', label: 'BACKSPACE' },
   garage: { code: 'KeyG', key: 'g', label: 'G' },
   camera: { code: 'KeyC', key: 'c', label: 'C' },
+  tcs: { code: 'KeyT', key: 't', label: 'T' },
 };
 
 export function formatKeyDisplay(event) {

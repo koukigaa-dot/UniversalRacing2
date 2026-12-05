@@ -117,7 +117,7 @@ export class TireModel {
       st.slipAngle = 0;
       st.gripUtilization = 0;
       this._updateTemperature(st, 0, Math.abs(vzLocal), weather, dt, 1.0);
-      return { fx: 0, fy: 0 };
+      return { fx: 0, fy: 0, lonTorqueStiffness: 0 };
     }
 
     // 1. Effective compound & weather μ
@@ -135,7 +135,7 @@ export class TireModel {
     // 2. Load sensitivity: moderate load boosts grip strongly; heavy overload has gentle falloff
     const refLoad = 3600; // N (~367 kg nominal wheel load)
     const loadRatio = st.loadN / refLoad;
-    const loadSensitivity = Math.max(0.76, 1.06 - 0.085 * loadRatio);
+    const loadSensitivity = Math.max(0.80, 1.05 - 0.072 * loadRatio);
 
     const baseMaxForce = st.loadN * compoundMu * surfaceMu * tempMult * wearMult * loadSensitivity;
 
@@ -180,10 +180,11 @@ export class TireModel {
     const maxLatForce = baseMaxForce * camberLatFactor;
 
     // 5. Pacejka-style Magic Formula normalized force curves
-    const B_lon = 10.5;
-    const C_lon = 1.45;
-    const B_lat = 8.2;
-    const C_lat = 1.38;
+    // Progressive lateral plateau prevents abrupt snap-oversteer cliffs at high speed
+    const B_lon = 10.2;
+    const C_lon = 1.40;
+    const B_lat = 7.8;
+    const C_lat = 1.28;
 
     const normLon = Math.sin(C_lon * Math.atan(B_lon * slipRatio));
     const normLat = Math.sin(C_lat * Math.atan(B_lat * slipAngle));
@@ -203,13 +204,20 @@ export class TireModel {
     const combinedMag = Math.hypot(ux, uz);
     st.gripUtilization = combinedMag;
 
+    let circleScale = 1.0;
     if (combinedMag > 1.0) {
-      // Smooth slight post-peak drop-off when sliding past friction circle limit
-      const slideDrop = Math.max(0.84, 1.0 - (combinedMag - 1.0) * 0.08);
-      const scale = slideDrop / combinedMag;
-      fxDesired *= scale;
-      fzDesired *= scale;
+      // Smooth progressive post-peak falloff when sliding past friction circle limit
+      const slideDrop = Math.max(0.89, 1.0 - (combinedMag - 1.0) * 0.055);
+      circleScale = slideDrop / combinedMag;
+      fxDesired *= circleScale;
+      fzDesired *= circleScale;
     }
+
+    // Positive linearized longitudinal torque stiffness d(fLon * R) / d(omega) for unconditionally stable semi-implicit wheel spin integration
+    const bSlip = B_lon * slipRatio;
+    const dNormLonDSlip = (B_lon * C_lon) / (1 + bSlip * bSlip);
+    const lonTorqueStiffness =
+      maxLonForce * circleScale * dNormLonDSlip * (wheelRadius / vDenomLon) * wheelRadius;
 
     st.fx = fxDesired;
     st.fy = fzDesired; // stored as longitudinal force in wheel frame
@@ -229,7 +237,7 @@ export class TireModel {
       dt;
     st.wear = Math.max(0, st.wear - wearDelta);
 
-    return { fx: fxDesired, fy: fzDesired };
+    return { fx: fxDesired, fy: fzDesired, lonTorqueStiffness };
   }
 
   _updateTemperature(st, slipPowerW, speedMs, weather, dt) {
