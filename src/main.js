@@ -1,0 +1,304 @@
+import { SoundEngine } from './audio/SoundEngine.js';
+import { buildTrackSamples } from './circuits/CircuitData.js';
+import { TrackCollider } from './circuits/TrackCollider.js';
+import { InputManager } from './core/InputManager.js';
+import { SceneManager } from './core/SceneManager.js';
+import { StateManager } from './core/StateManager.js';
+import { UIManager } from './ui/UIManager.js';
+import { VehicleController } from './vehicles/VehicleController.js';
+
+class GameApp {
+  constructor() {
+    this.canvas = document.getElementById('game-canvas');
+    this.state = new StateManager();
+    this.input = new InputManager();
+    this.sceneManager = new SceneManager(this.canvas);
+    this.vehicle = new VehicleController(this.sceneManager.scene, this.state.carSetup);
+    this.sound = new SoundEngine();
+
+    this.activeLayoutId = null;
+    this.trackData = null;
+    this.trackCollider = null;
+    this.lastGear = 1;
+    this.revPreviewState = null;
+
+    this.ui = new UIManager(this.state, this.input, {
+      onStartSession: () => this.startDrivingSession(),
+      onRestartSession: () => this.restartDrivingSession(),
+      onReturnTitle: () => this.returnToTitle(),
+      onPreviewEngineRev: (engineId, revLimit) => this.startGarageRevPreview(engineId, revLimit),
+    });
+
+    this.lastTime = performance.now();
+    this._bindAudioUnlock();
+    this._bindGlobalActions();
+    this._bindStateHooks();
+
+    // Load initial circuit (Suzuka by default) for title screen backdrop showcase
+    this._loadSessionCircuit(this.state.getSessionConfig());
+
+    requestAnimationFrame((t) => this._loop(t));
+  }
+
+  _bindAudioUnlock() {
+    const unlockOnce = () => {
+      this.sound.unlock();
+      this.sound.setEngineType(this.state.carSetup.engineTypeId);
+    };
+    window.addEventListener('pointerdown', unlockOnce, { passive: true });
+    window.addEventListener('keydown', unlockOnce, { passive: true });
+
+    const btnMute = document.getElementById('btn-hud-mute');
+    if (btnMute) {
+      btnMute.addEventListener('click', () => {
+        this.sound.unlock();
+        const isMuted = this.sound.toggleMute();
+        btnMute.classList.toggle('muted', isMuted);
+        btnMute.textContent = isMuted ? '🔇 MUTE' : '🔊 SOUND';
+      });
+    }
+  }
+
+  startGarageRevPreview(engineTypeId, revLimit) {
+    this.sound.unlock();
+    this.sound.setEngineType(engineTypeId);
+    this.sound.setActive(true);
+    this.revPreviewState = {
+      elapsed: 0,
+      duration: 2.6,
+      revLimit,
+      engineTypeId,
+    };
+  }
+
+  _loadSessionCircuit(session) {
+    const { circuit, layout, weather } = session;
+    this.sceneManager.applyWeather(weather);
+    this.vehicle.applyWeather(weather);
+
+    if (this.activeLayoutId !== layout.id) {
+      this.trackData = buildTrackSamples(layout.id);
+      this.trackCollider = new TrackCollider(this.trackData);
+      this.sceneManager.loadCircuit(this.trackData, circuit);
+      this.vehicle.setSurfaceSampler((x, z, prevY, hint) =>
+        this.trackCollider.sampleSurface(x, z, prevY, hint)
+      );
+      this.ui.hud.setTrackMap(this.trackData);
+      this.activeLayoutId = layout.id;
+    }
+
+    const spawn = this.trackCollider.getSpawnTransform();
+    this.trackCollider.resetProgress();
+    this.vehicle.reset(spawn.pos, spawn.heading, spawn.trackHint);
+    this.sceneManager.snapCameraToTarget(this.vehicle.root);
+    this.lastGear = 1;
+  }
+
+  _bindStateHooks() {
+    this.state.on('setupChanged', (setup) => {
+      this.vehicle.applySetup(setup);
+      this.sound.setEngineType(setup.engineTypeId);
+    });
+
+    this.state.on('stateChanged', (snap) => {
+      if (snap.screen === 'driving' && !snap.paused) {
+        this.revPreviewState = null;
+        this.sound.setEngineType(this.state.carSetup.engineTypeId);
+        this.sound.setActive(true);
+      } else if (!this.revPreviewState) {
+        this.sound.setActive(false);
+      }
+    });
+  }
+
+  _bindGlobalActions() {
+    // Pause key (Default: Backspace)
+    this.input.onAction('pause', () => {
+      if (this.state.screen !== 'driving') return;
+      if (this.state.activeModal === 'pause') {
+        this.state.closeModal();
+      } else if (this.state.activeModal === null) {
+        this.state.openModal('pause');
+      }
+    });
+
+    // Garage shortcut key (Default: G) — accessible anytime while driving!
+    this.input.onAction('garage', () => {
+      if (this.state.screen !== 'driving') return;
+      if (this.state.activeModal === 'garage') {
+        this.state.closeModal();
+      } else if (this.state.activeModal === null) {
+        this.state.openModal('garage');
+      }
+    });
+
+    // Shift Up / Down (Default: '@' and 'P')
+    this.input.onAction('shiftUp', () => {
+      if (this.state.isPaused()) return;
+      this.vehicle.shiftUp();
+    });
+
+    this.input.onAction('shiftDown', () => {
+      if (this.state.isPaused()) return;
+      this.vehicle.shiftDown();
+    });
+
+    // Camera view toggle (Default: C)
+    this.input.onAction('camera', () => {
+      if (this.state.isPaused()) return;
+      const mode = this.sceneManager.cycleCameraMode();
+      this.ui.hud.updateSessionHeader(
+        this.state.getSessionConfig(),
+        this.state.getMachineSummaryText(),
+        mode.name
+      );
+      this.ui.showToast(`カメラ切替: ${mode.name}`);
+    });
+  }
+
+  startDrivingSession() {
+    this.sound.unlock();
+    const session = this.state.getSessionConfig();
+    this.vehicle.applySetup(this.state.carSetup);
+    this.sound.setEngineType(this.state.carSetup.engineTypeId);
+    this._loadSessionCircuit(session);
+
+    this.state.setScreen('driving');
+    this.sound.setActive(true);
+    this.ui.hud.updateSessionHeader(
+      session,
+      this.state.getMachineSummaryText(),
+      this.sceneManager.getCameraMode().name
+    );
+    const layoutTag = session.circuit.layouts.length > 1 ? ` [${session.layout.name}]` : '';
+    this.ui.showToast(`${session.circuit.name}${layoutTag} (${session.weather.name}) 走行開始`);
+  }
+
+  restartDrivingSession() {
+    if (this.trackCollider) {
+      const spawn = this.trackCollider.getSpawnTransform();
+      this.trackCollider.resetProgress();
+      this.vehicle.reset(spawn.pos, spawn.heading, spawn.trackHint);
+      this.sceneManager.snapCameraToTarget(this.vehicle.root);
+      this.lastGear = 1;
+    }
+    this.ui.showToast('セッションをリスタートしました');
+  }
+
+  returnToTitle() {
+    this.sound.setActive(false);
+    this.revPreviewState = null;
+    if (this.trackCollider) {
+      const spawn = this.trackCollider.getSpawnTransform();
+      this.vehicle.reset(spawn.pos, spawn.heading, spawn.trackHint);
+    }
+    this.state.setScreen('title');
+  }
+
+  _formatTimeShort(sec) {
+    const m = Math.floor(sec / 60);
+    const s = (sec % 60).toFixed(3).padStart(6, '0');
+    return `${m}:${s}`;
+  }
+
+  _updateGarageRevPreview(dt) {
+    if (!this.revPreviewState) return;
+    const st = this.revPreviewState;
+    st.elapsed += dt;
+    if (st.elapsed >= st.duration) {
+      this.revPreviewState = null;
+      if (this.state.isPaused()) this.sound.setActive(false);
+      return;
+    }
+
+    // Smooth idle -> redline blip -> overrun drop envelope
+    const t = st.elapsed;
+    let rpm = 1200;
+    let throttle = 0;
+    if (t < 0.35) {
+      // Quick idle listen (great for hearing 4-Rotor peripheral port brap!)
+      rpm = 1250;
+      throttle = 0.08;
+    } else if (t < 1.45) {
+      // Full-throttle sweep up to redline
+      const u = (t - 0.35) / 1.1;
+      rpm = 1250 + (st.revLimit - 1150) * Math.pow(u, 0.85);
+      throttle = 1.0;
+    } else if (t < 1.75) {
+      // Brief rev-limiter kiss!
+      rpm = st.revLimit;
+      throttle = 0.95;
+    } else {
+      // Snap lift-off overrun drop
+      const u = (t - 1.75) / (st.duration - 1.75);
+      rpm = st.revLimit - (st.revLimit - 1300) * Math.pow(u, 0.65);
+      throttle = 0.0;
+    }
+
+    this.sound.update(
+      { rpm, revLimit: st.revLimit, throttle, speedKmh: 0, maxSlipUtil: 0 },
+      { wetness: 0 },
+      dt
+    );
+  }
+
+  _loop(now) {
+    const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
+    this.lastTime = now;
+
+    if (this.state.screen === 'driving' && !this.state.isPaused()) {
+      this.input.update(dt);
+      const telemetry = this.vehicle.update(dt, this.input.getDrivingInput());
+
+      // Detect gear shifts (both MT & AT) for shift clunk + high-RPM exhaust pop
+      if (telemetry.gear !== this.lastGear) {
+        const rpmFrac = Math.min(1, telemetry.rpm / Math.max(4000, telemetry.revLimit));
+        this.sound.triggerShiftSound(rpmFrac, telemetry.gear < this.lastGear);
+        this.lastGear = telemetry.gear;
+      }
+
+      // Real-time engine, tire squeal & wind audio synthesis
+      this.sound.update(telemetry, this.state.getSessionConfig().weather, dt);
+
+      // Track lap progress & pit service
+      if (this.trackCollider && telemetry.surfaceSample) {
+        const lapInfo = this.trackCollider.updateLapProgress(dt, telemetry.surfaceSample.frac);
+        telemetry.lapTime = lapInfo.currentLapTime;
+        telemetry.bestLap = lapInfo.bestLap;
+        telemetry.lapCount = lapInfo.lapCount;
+
+        if (lapInfo.lapCompleted && lapInfo.completedTime !== null) {
+          this.ui.showToast(`LAP ${lapInfo.lapCount - 1} 完了: ${this._formatTimeShort(lapInfo.completedTime)}`);
+        }
+
+        // Pit box service: slowing inside pit box swaps to fresh tires automatically
+        if (
+          telemetry.surfaceSample.inPitBox &&
+          telemetry.speedKmh < 85 &&
+          this.trackCollider.pitServiceCooldown <= 0
+        ) {
+          this.vehicle.servicePitTires();
+          this.trackCollider.pitServiceCooldown = 15;
+          this.ui.showToast('PIT SERVICE: タイヤ交換＆温度リフレッシュ完了');
+        }
+      }
+
+      this.sceneManager.updateCamera(dt, this.vehicle.root, 'driving', telemetry.speedKmh, this.vehicle.visualSpec);
+      this.ui.hud.update(telemetry, dt);
+    } else {
+      if (this.revPreviewState) {
+        this._updateGarageRevPreview(dt);
+      }
+      if (this.state.screen !== 'driving') {
+        this.sceneManager.updateCamera(dt, this.vehicle.root, 'showcase', 0, this.vehicle.visualSpec);
+      }
+    }
+
+    this.sceneManager.render();
+    requestAnimationFrame((t) => this._loop(t));
+  }
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+  window.__UR2__ = new GameApp();
+});

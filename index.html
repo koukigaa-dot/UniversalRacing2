@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Universal Racing 2 — Realistic 3D Driving Simulator</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;700&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./css/main.css" />
+  <link rel="stylesheet" href="./css/menus.css" />
+  <link rel="stylesheet" href="./css/hud.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <!-- 3D WebGL Viewport -->
+  <div id="viewport-container">
+    <canvas id="game-canvas"></canvas>
+  </div>
+
+  <!-- Title Screen -->
+  <section id="screen-title" class="screen-overlay screen-active">
+    <div class="title-backdrop"></div>
+    <div class="title-content">
+      <div class="title-brand">
+        <span class="brand-tag">REAL DRIVING PHYSICS SIMULATOR</span>
+        <h1 class="brand-logo">UNIVERSAL RACING <span class="accent">2</span></h1>
+        <p class="brand-sub">9 Categories · 14 Circuits (16 Layouts) · 14 Engine Architectures · Full Suspension &amp; Tire Telemetry</p>
+      </div>
+
+      <nav class="title-menu">
+        <button id="btn-title-start" class="gt-btn gt-btn-primary">
+          <span class="btn-label">コース選択 / DRIVE</span>
+          <span class="btn-desc">14会場・16レイアウト＆天候コンディションを選択</span>
+        </button>
+        <button id="btn-title-garage" class="gt-btn">
+          <span class="btn-label">ガレージ / GARAGE</span>
+          <span class="btn-desc">車種・ホイール・カラー・駆動系・エンジン・足回りセッティング</span>
+        </button>
+        <button id="btn-title-keyconfig" class="gt-btn">
+          <span class="btn-label">キーコンフィグ / CONTROLS</span>
+          <span class="btn-desc">全操作キーのカスタマイズ（JIS / US 配列対応）</span>
+        </button>
+      </nav>
+
+      <div class="title-footer">
+        <div class="active-car-pill">
+          <span class="pill-label">ACTIVE MACHINE</span>
+          <span id="title-active-car" class="pill-value">スポーツカー · V8 · FR</span>
+        </div>
+        <div class="version-pill">VERSION 1.0 · RELEASE</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Circuit Select Screen -->
+  <section id="screen-circuit" class="screen-overlay">
+    <div class="menu-shell">
+      <header class="menu-header">
+        <div class="menu-header-left">
+          <button id="btn-circuit-back" class="gt-icon-btn">← TITLE</button>
+          <div>
+            <span class="menu-eyebrow">WORLD CIRCUITS</span>
+            <h2 class="menu-title">コース・コンディション選択</h2>
+          </div>
+        </div>
+        <div class="menu-header-right">
+          <button id="btn-circuit-garage" class="gt-btn-sm">GARAGE</button>
+          <button id="btn-circuit-launch" class="gt-btn-sm gt-btn-accent">走行開始 / START →</button>
+        </div>
+      </header>
+
+      <div class="circuit-layout">
+        <!-- Left: 14 circuits list -->
+        <div class="circuit-list-panel">
+          <div class="panel-header-row">
+            <span>収録サーキット（14会場 / 16レイアウト）</span>
+            <span id="circuit-count-badge" class="count-badge">16 LAYOUTS</span>
+          </div>
+          <div id="circuit-grid" class="circuit-grid"></div>
+        </div>
+
+        <!-- Right: Selected circuit details & weather -->
+        <aside class="circuit-detail-panel">
+          <div class="circuit-preview-card">
+            <div class="circuit-country-row">
+              <span id="detail-circuit-country" class="country-tag">JAPAN</span>
+              <span id="detail-circuit-feature" class="feature-tag">立体交差</span>
+            </div>
+            <h3 id="detail-circuit-name" class="detail-title">鈴鹿サーキット</h3>
+            <p id="detail-circuit-en" class="detail-subtitle">Suzuka International Racing Course</p>
+
+            <!-- Layout sub-selector (shown for Nurburgring etc.) -->
+            <div id="layout-selector-wrap" class="layout-selector-wrap hidden">
+              <span class="field-label">LAYOUT</span>
+              <div id="layout-selector-buttons" class="segmented-group"></div>
+            </div>
+
+            <!-- Stylized SVG silhouette placeholder / elevation info -->
+            <div class="circuit-map-preview">
+              <canvas id="circuit-preview-canvas" width="320" height="160"></canvas>
+            </div>
+
+            <div class="circuit-stats-grid">
+              <div class="stat-box">
+                <span class="stat-label">全長</span>
+                <span id="detail-length" class="stat-value">5,807 m</span>
+              </div>
+              <div class="stat-box">
+                <span class="stat-label">高低差</span>
+                <span id="detail-elevation" class="stat-value">40.4 m</span>
+              </div>
+              <div class="stat-box">
+                <span class="stat-label">コーナー数</span>
+                <span id="detail-corners" class="stat-value">18</span>
+              </div>
+              <div class="stat-box">
+                <span class="stat-label">ピットレーン</span>
+                <span id="detail-pit" class="stat-value">あり</span>
+              </div>
+            </div>
+
+            <p id="detail-description" class="circuit-description"></p>
+          </div>
+
+          <div class="weather-config-card">
+            <span class="field-label">WEATHER &amp; SURFACE CONDITION</span>
+            <div id="weather-options" class="weather-grid"></div>
+            <div class="surface-info-row">
+              <span>推定路面摩擦係数 (μ)</span>
+              <strong id="detail-surface-mu">1.00 (DRY)</strong>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </section>
+
+  <!-- Driving HUD (Gran Turismo Style) -->
+  <section id="hud-driving" class="hud-overlay hidden">
+    <!-- Top Bar -->
+    <div class="gt-hud-top">
+      <div class="gt-top-left">
+        <div class="gt-track-badge">
+          <span id="hud-circuit-name" class="gt-track-name">SUZUKA CIRCUIT</span>
+          <span id="hud-weather-badge" class="gt-weather-pill">☀ SUNNY · DRY μ1.00</span>
+        </div>
+        <div class="gt-machine-badge">
+          <span id="hud-car-summary">SPORTS CAR · V8 · FR · RS</span>
+        </div>
+      </div>
+
+      <div class="gt-top-center">
+        <div class="gt-timer-panel">
+          <div class="gt-timer-main">
+            <span class="gt-timer-label">TIME</span>
+            <span id="hud-lap-time" class="gt-timer-value">00:00.000</span>
+          </div>
+          <div class="gt-timer-sub-row">
+            <span>LAP <strong id="hud-lap-num">1</strong></span>
+            <span>BEST <strong id="hud-best-lap">--:--.---</strong></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="gt-top-right">
+        <div class="gt-hint-bar">
+          <button id="btn-hud-mute" class="gt-audio-btn" title="サウンド ON/OFF">🔊 SOUND</button>
+          <span class="gt-key-hint"><kbd id="hint-key-garage">G</kbd> GARAGE</span>
+          <span class="gt-key-hint"><kbd id="hint-key-pause">BS</kbd> PAUSE</span>
+          <span class="gt-key-hint"><kbd id="hint-key-camera">C</kbd> <span id="hud-camera-name">CHASE</span></span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom Left: GT-style 4-Wheel Tire Temp / Wear Monitor -->
+    <div class="gt-hud-bottom-left">
+      <div class="gt-tire-panel">
+        <div class="gt-tire-header">
+          <span class="gt-panel-tag">TIRES</span>
+          <span id="hud-tire-compound" class="gt-compound-badge">RS</span>
+        </div>
+        <div class="gt-tire-chassis">
+          <div class="gt-tire-row">
+            <div class="gt-tire-unit" id="hud-tire-fl">
+              <div class="gt-tire-temp">78°</div>
+              <div class="gt-tire-box">
+                <div class="gt-tire-wear-fill" style="height: 100%"></div>
+              </div>
+              <div class="gt-tire-pos">FL</div>
+            </div>
+            <div class="gt-tire-unit" id="hud-tire-fr">
+              <div class="gt-tire-temp">78°</div>
+              <div class="gt-tire-box">
+                <div class="gt-tire-wear-fill" style="height: 100%"></div>
+              </div>
+              <div class="gt-tire-pos">FR</div>
+            </div>
+          </div>
+          <div class="gt-chassis-spine">
+            <span id="hud-drive-badge">FR</span>
+          </div>
+          <div class="gt-tire-row">
+            <div class="gt-tire-unit" id="hud-tire-rl">
+              <div class="gt-tire-temp">80°</div>
+              <div class="gt-tire-box">
+                <div class="gt-tire-wear-fill" style="height: 100%"></div>
+              </div>
+              <div class="gt-tire-pos">RL</div>
+            </div>
+            <div class="gt-tire-unit" id="hud-tire-rr">
+              <div class="gt-tire-temp">80°</div>
+              <div class="gt-tire-box">
+                <div class="gt-tire-wear-fill" style="height: 100%"></div>
+              </div>
+              <div class="gt-tire-pos">RR</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom Center: Gran Turismo Style Instrument Cluster -->
+    <div class="gt-hud-bottom-center">
+      <div class="gt-cluster">
+        <!-- Shift Light Strip -->
+        <div id="hud-shift-lights" class="gt-shift-lights">
+          <span class="shift-led"></span>
+          <span class="shift-led"></span>
+          <span class="shift-led"></span>
+          <span class="shift-led"></span>
+          <span class="shift-led"></span>
+          <span class="shift-led"></span>
+          <span class="shift-led"></span>
+          <span class="shift-led"></span>
+          <span class="shift-led"></span>
+          <span class="shift-led"></span>
+        </div>
+
+        <!-- High-DPI Curved Tachometer Canvas -->
+        <canvas id="gt-tacho-canvas" width="520" height="146"></canvas>
+
+        <!-- Center Digital Readout Row -->
+        <div class="gt-cluster-readouts">
+          <!-- Brake Pedal Bar -->
+          <div class="gt-pedal-col">
+            <div class="gt-pedal-track brake">
+              <div id="hud-brake-bar" class="gt-pedal-fill"></div>
+            </div>
+            <span class="gt-pedal-lbl">BRK</span>
+          </div>
+
+          <!-- Left Telemetry: Power & RPM -->
+          <div class="gt-power-block">
+            <div class="gt-metric-line">
+              <span id="hud-power-ps" class="gt-metric-num">0</span>
+              <span class="gt-metric-unit">PS</span>
+            </div>
+            <div class="gt-metric-sub">
+              <span id="hud-rpm-num">1000</span> <small>RPM</small>
+            </div>
+          </div>
+
+          <!-- Gear Box -->
+          <div class="gt-gear-block">
+            <div id="hud-gear-val" class="gt-gear-num">N</div>
+            <div id="hud-shift-mode" class="gt-shift-mode-tag">MT</div>
+          </div>
+
+          <!-- Speedometer -->
+          <div class="gt-speed-block">
+            <div id="hud-speed-val" class="gt-speed-num">0</div>
+            <div class="gt-speed-unit">km/h</div>
+          </div>
+
+          <!-- Throttle Pedal Bar -->
+          <div class="gt-pedal-col">
+            <div class="gt-pedal-track throttle">
+              <div id="hud-throttle-bar" class="gt-pedal-fill"></div>
+            </div>
+            <span class="gt-pedal-lbl">THR</span>
+          </div>
+        </div>
+
+        <!-- Bottom Status Strip: Steering indicator + Assists/Handbrake -->
+        <div class="gt-steer-strip">
+          <span id="hud-hb-lamp" class="gt-lamp">HB</span>
+          <div class="gt-steer-track">
+            <div class="gt-steer-center-mark"></div>
+            <div id="hud-steer-dot" class="gt-steer-dot"></div>
+          </div>
+          <span id="hud-df-readout" class="gt-df-tag">DF 0kg</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom Right: Live Mini-Map & G-Force -->
+    <div class="gt-hud-bottom-right">
+      <div class="gt-minimap-panel">
+        <div class="gt-minimap-header">
+          <span class="gt-panel-tag">COURSE MAP</span>
+          <span id="hud-surface-tag" class="gt-surface-tag">ASPHALT</span>
+        </div>
+        <canvas id="gt-minimap-canvas" width="150" height="120"></canvas>
+      </div>
+      <div class="gt-gmeter-panel">
+        <canvas id="gt-gmeter-canvas" width="110" height="110"></canvas>
+        <div class="gt-gmeter-footer">
+          <span id="hud-g-lat">0.00 G</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Pause Menu Modal -->
+  <div id="modal-pause" class="modal-backdrop hidden">
+    <div class="modal-card pause-card">
+      <span class="menu-eyebrow">PAUSED</span>
+      <h2 class="modal-title">ポーズメニュー</h2>
+      <div class="pause-actions">
+        <button id="btn-pause-resume" class="gt-btn gt-btn-primary">
+          <span class="btn-label">走行再開 / RESUME</span>
+          <span class="btn-desc">現在のセッションへ戻る</span>
+        </button>
+        <button id="btn-pause-restart" class="gt-btn">
+          <span class="btn-label">リスタート / RESTART</span>
+          <span class="btn-desc">スタート位置・タイヤ状態をリセット</span>
+        </button>
+        <button id="btn-pause-garage" class="gt-btn">
+          <span class="btn-label">ガレージ / GARAGE</span>
+          <span class="btn-desc">マシンセッティングを変更して即時反映</span>
+        </button>
+        <button id="btn-pause-keyconfig" class="gt-btn">
+          <span class="btn-label">キーコンフィグ / CONTROLS</span>
+          <span class="btn-desc">操作キーの確認・変更</span>
+        </button>
+        <button id="btn-pause-title" class="gt-btn gt-btn-danger">
+          <span class="btn-label">タイトル画面へ / EXIT TO TITLE</span>
+          <span class="btn-desc">走行を終了してタイトルへ戻る</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Garage Modal -->
+  <div id="modal-garage" class="modal-backdrop hidden">
+    <div class="modal-card garage-card">
+      <header class="garage-header">
+        <div>
+          <span class="menu-eyebrow">TUNING &amp; MACHINE SETUP</span>
+          <h2 class="modal-title">ガレージ / GARAGE</h2>
+        </div>
+        <div class="garage-header-stats">
+          <div class="g-stat">
+            <span>MAX POWER</span>
+            <strong id="garage-stat-ps">420 PS</strong>
+          </div>
+          <div class="g-stat">
+            <span>WEIGHT</span>
+            <strong id="garage-stat-weight">1,320 kg</strong>
+          </div>
+          <div class="g-stat">
+            <span>F/R BALANCE</span>
+            <strong id="garage-stat-balance">53 : 47</strong>
+          </div>
+          <button id="btn-garage-reset" class="gt-btn-sm">初期化 / RESET</button>
+          <button id="btn-garage-close" class="gt-btn-sm gt-btn-accent">適用して閉じる / APPLY</button>
+        </div>
+      </header>
+
+      <div class="garage-tabs" id="garage-tabs">
+        <button class="garage-tab active" data-tab="vehicle">車種・外観</button>
+        <button class="garage-tab" data-tab="tires">タイヤ・空力</button>
+        <button class="garage-tab" data-tab="drivetrain">駆動系・ギア</button>
+        <button class="garage-tab" data-tab="engine">エンジン</button>
+        <button class="garage-tab" data-tab="suspension">サスペンション</button>
+      </div>
+
+      <div class="garage-body" id="garage-body">
+        <!-- Populated dynamically by GarageModal.js -->
+      </div>
+    </div>
+  </div>
+
+  <!-- Key Config Modal -->
+  <div id="modal-keyconfig" class="modal-backdrop hidden">
+    <div class="modal-card keyconfig-card">
+      <header class="modal-header-row">
+        <div>
+          <span class="menu-eyebrow">CONTROL SETTINGS</span>
+          <h2 class="modal-title">キーコンフィグ</h2>
+        </div>
+        <div class="modal-header-actions">
+          <button id="btn-keyconfig-reset" class="gt-btn-sm">初期設定に戻す</button>
+          <button id="btn-keyconfig-close" class="gt-btn-sm gt-btn-accent">保存して閉じる</button>
+        </div>
+      </header>
+      <p class="keyconfig-note">
+        変更したい項目のボタンをクリックしてから、割り当てたいキーを押してください（<code>Esc</code>でキャンセル）。<br />
+        初期設定のシフトアップ <code>@</code> は、JIS配列の <code>@</code> キーおよびUS配列環境の両方で検知されます。
+      </p>
+      <div id="keyconfig-list" class="keyconfig-list"></div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
