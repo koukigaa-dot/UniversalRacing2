@@ -83,6 +83,19 @@ export class VehiclePhysics {
     const inertiaFactor =
       layout.id === 'middle' ? 0.24 : layout.id === 'front' ? 0.285 : 0.295;
     this.yawInertia = this.mass * (this.wheelbase * this.wheelbase + this.trackWidth * this.trackWidth) * inertiaFactor;
+
+    // Preserve current fuel percentage when switching vehicle categories mid-session
+    const prevCap = this.fuelCapacityL || cat.fuelCapacityL || 65;
+    const prevFuelRatio =
+      Number.isFinite(this.fuelL) && Number.isFinite(prevCap) && prevCap > 0
+        ? clamp(this.fuelL / prevCap, 0, 1)
+        : 1.0;
+    this.fuelCapacityL = cat.fuelCapacityL || 65;
+    this.fuelL = this.fuelCapacityL * prevFuelRatio;
+  }
+
+  refuel() {
+    this.fuelL = this.fuelCapacityL;
   }
 
   reset(spawnPos = { x: 0, y: 0, z: 0 }, spawnHeading = 0, spawnTrackHint = null) {
@@ -119,6 +132,11 @@ export class VehiclePhysics {
     this.bestLap = null;
     this.lapCount = 1;
     this.accumulator = 0;
+
+    this.fuelL = this.fuelCapacityL;
+    this.fuelRateLps = 0;
+    this.tcsIntervention = 0;
+    this.tcsActive = false;
   }
 
   shiftUp() {
@@ -155,23 +173,53 @@ export class VehiclePhysics {
     this.localVx = this.vxWorld * cosH - this.vzWorld * sinH;
     const speedMag = Math.hypot(this.localVz, this.localVx);
 
-    // 1. Speed-sensitive steering (full lock at low speed, refined precision at 250+ km/h)
-    const maxSteerLow = 0.56; // ~32 deg
-    const speedSteerScale = 1 / (1 + speedMag * speedMag * 0.00145);
-    const targetSteerAngle = -input.steer * Math.max(0.075, maxSteerLow * speedSteerScale);
-    // Gentle self-aligning assistance when counter-steering a slide
-    this.steerAngle += (targetSteerAngle - this.steerAngle) * Math.min(1, dt * 18);
+    // 1. Speed-sensitive steering envelope + oversteer-aware caster self-aligning assistance
+    // Full lock (~32 deg) for tight hairpins, refined precision at 180-350+ km/h without starving cornering G
+    const maxSteerLow = 0.56;
+    const speedSteerLimit = Math.max(
+      0.046,
+      maxSteerLow / (1 + speedMag * 0.016 + speedMag * speedMag * 0.00165)
+    );
+    const beta = this.localVz > 6 ? Math.atan2(this.localVx, this.localVz) : 0;
+    const highSpeedFactor = clamp((this.localVz - 16) / 36, 0, 1);
+    const handbrakeAssistMask = 1 - clamp(input.handbrake, 0, 1) * 0.85;
 
-    // 2. Aerodynamics (Downforce & Drag proportional to v^2)
-    // Rear wing/diffuser naturally produces slightly higher effective downforce per unit than front splitter for high-speed stability
+    // Natural pneumatic/caster self-aligning torque: stays neutral during normal gripping cornering,
+    // and smoothly counter-steers when rear slip grows past normal cornering angle or diverges into oversteer.
+    const absBeta = Math.abs(beta);
+    const isOversteering = this.yawRate * beta < 0;
+    const alignThreshold = isOversteering ? 0.045 : 0.088;
+    const excessBeta = Math.max(0, absBeta - alignThreshold);
+    const alignGain = isOversteering
+      ? 0.45 + 0.42 * highSpeedFactor
+      : 0.28 + 0.30 * highSpeedFactor;
+    const selfAlignSteer =
+      Math.sign(beta) *
+      Math.min(0.28, excessBeta * alignGain) *
+      handbrakeAssistMask;
+
+    const rawTargetSteer = -input.steer * speedSteerLimit + selfAlignSteer;
+    const targetSteerAngle = clamp(rawTargetSteer, -maxSteerLow, maxSteerLow);
+
+    // Smooth turn-in at high speed to prevent abrupt keyboard yaw spikes, while keeping return/counter-steer crisp
+    const turningFurtherOut =
+      Math.abs(targetSteerAngle) > Math.abs(this.steerAngle) &&
+      targetSteerAngle * this.steerAngle >= 0;
+    const steerResponseRate = turningFurtherOut
+      ? 16.5 - 7.5 * highSpeedFactor
+      : 18.0;
+    this.steerAngle += (targetSteerAngle - this.steerAngle) * Math.min(1, dt * steerResponseRate);
+
+    // 2. Aerodynamics (Downforce & Drag proportional to v^2, calibrated to realistic L/D ratios)
+    // Sports ~260kg @250km/h, GT3 ~700kg @250km/h, Prototype ~1800kg @300km/h, Formula ~2700kg @300km/h
     const vForwardPos = Math.max(0, this.localVz);
     const vSq = vForwardPos * vForwardPos;
-    this.frontDownforceN = (this.setup.downforceFront + this.cat.baseDownforce * 16) * 0.0040 * vSq;
-    this.rearDownforceN = (this.setup.downforceRear + this.cat.baseDownforce * 24) * 0.0052 * vSq;
+    this.frontDownforceN = (this.setup.downforceFront + this.cat.baseDownforce * 16) * 0.0022 * vSq;
+    this.rearDownforceN = (this.setup.downforceRear + this.cat.baseDownforce * 24) * 0.0029 * vSq;
 
     const totalDfSetting = this.setup.downforceFront + this.setup.downforceRear;
     const airDensityHalf = 0.6125; // 0.5 * 1.225 kg/m^3
-    const aeroDragArea = this.cat.baseDragArea + totalDfSetting * 0.00088;
+    const aeroDragArea = this.cat.baseDragArea + totalDfSetting * 0.00026;
     const dragForceN = airDensityHalf * aeroDragArea * speedMag * speedMag;
 
     // 3. Suspension & 4-wheel vertical loads Fz
@@ -192,33 +240,104 @@ export class VehiclePhysics {
     const rearAvgOmega = (this.wheelOmega.RL + this.wheelOmega.RR) * 0.5;
     const drivenOmega = frontAvgOmega * fDriveShare + rearAvgOmega * rDriveShare;
 
-    const engOut = this.engine.update(dt, input.throttle, input.brake, drivenOmega, this.localVz);
+    // 4a. Traction Control System (TCS levels 0..5): monitors driven wheelspin & power-on cornering slip
+    const tcsLevel = clamp(Math.round(this.setup.tcsLevel ?? 0), 0, 5);
+    let targetTcsCut = 0;
+    if (tcsLevel > 0 && input.throttle > 0.05 && input.handbrake < 0.2 && this.localVz > -0.5) {
+      let maxDrivenSlip = 0;
+      let maxDrivenUtil = 0;
+      if (fDriveShare > 0) {
+        maxDrivenSlip = Math.max(maxDrivenSlip, this.tires.state.FL.slipRatio, this.tires.state.FR.slipRatio);
+        maxDrivenUtil = Math.max(maxDrivenUtil, this.tires.state.FL.gripUtilization, this.tires.state.FR.gripUtilization);
+      }
+      if (rDriveShare > 0) {
+        maxDrivenSlip = Math.max(maxDrivenSlip, this.tires.state.RL.slipRatio, this.tires.state.RR.slipRatio);
+        maxDrivenUtil = Math.max(maxDrivenUtil, this.tires.state.RL.gripUtilization, this.tires.state.RR.gripUtilization);
+      }
 
-    // Distribute drive torque with mild LSD bias (prevents single unloaded inner wheel from spinning away all torque)
+      const slipThresholds = [0, 0.13, 0.10, 0.075, 0.055, 0.038];
+      const betaThresholds = [0, 0.15, 0.115, 0.090, 0.070, 0.052];
+      const tcsGains = [0, 4.8, 6.2, 8.0, 10.5, 13.5];
+      const tcsMaxCuts = [0, 0.72, 0.80, 0.86, 0.90, 0.92];
+
+      const excessSlip = Math.max(0, maxDrivenSlip - slipThresholds[tcsLevel]);
+      const excessCornerSlip =
+        rDriveShare > 0 && this.localVz > 8
+          ? Math.max(0, absBeta - betaThresholds[tcsLevel]) * (0.65 + 0.35 * highSpeedFactor)
+          : 0;
+      const utilExcess =
+        absBeta > 0.035 && maxDrivenSlip > 0.02
+          ? Math.max(0, maxDrivenUtil - (1.12 - tcsLevel * 0.03)) * 0.18
+          : 0;
+
+      targetTcsCut = clamp(
+        (excessSlip + excessCornerSlip * 1.15 + utilExcess) * tcsGains[tcsLevel],
+        0,
+        tcsMaxCuts[tcsLevel]
+      );
+    }
+
+    if (tcsLevel === 0) {
+      this.tcsIntervention = 0;
+      this.tcsActive = false;
+    } else {
+      const tcsRate = targetTcsCut > this.tcsIntervention ? 55.0 : 12.0;
+      this.tcsIntervention += (targetTcsCut - this.tcsIntervention) * Math.min(1, dt * tcsRate);
+      if (this.tcsIntervention < 0.004 && targetTcsCut === 0) this.tcsIntervention = 0;
+      this.tcsActive = this.tcsIntervention > 0.04;
+    }
+
+    // 4b. Fuel-gated & TCS-modulated throttle to EngineModel
+    const hasFuel = this.fuelL > 0.0001;
+    const engineThrottle = hasFuel ? input.throttle * (1 - this.tcsIntervention) : 0;
+
+    const engOut = this.engine.update(dt, engineThrottle, input.brake, drivenOmega, this.localVz);
+
+    // 4c. Fuel consumption proportional to power output & throttle demand
+    if (hasFuel) {
+      const burnRateLps =
+        (0.0006 + Math.pow(Math.max(0, engOut.powerPS), 0.90) * 0.00032) *
+        (0.22 + 0.78 * engineThrottle);
+      this.fuelRateLps = burnRateLps;
+      this.fuelL = Math.max(0, this.fuelL - burnRateLps * dt);
+    } else {
+      this.fuelRateLps = 0;
+    }
+
+    // Distribute drive torque with 1.5-way LSD bias (stabilizes both power-on exit and lift-off decel)
     const wheelDriveTorque = { FL: 0, FR: 0, RL: 0, RR: 0 };
     const totalDriveNm = engOut.wheelTorqueNm;
-    const lsdLock = 0.35;
+    const totalEngBrakeNm = engOut.engineBrakingNm;
+    const lsdAccelLock = 0.38;
+    const lsdDecelLock = 0.28;
 
     if (fDriveShare > 0) {
       const fTotal = totalDriveNm * fDriveShare;
+      const fDecel = totalEngBrakeNm * fDriveShare;
       const diffOmega = this.wheelOmega.FL - this.wheelOmega.FR;
-      const lsdTransfer = Math.max(-0.25, Math.min(0.25, -diffOmega * 0.04)) * lsdLock * Math.abs(fTotal);
+      const lsdBase = Math.abs(fTotal) * lsdAccelLock + fDecel * lsdDecelLock;
+      const lsdTransfer = Math.max(-0.28, Math.min(0.28, -diffOmega * 0.045)) * lsdBase;
       wheelDriveTorque.FL = fTotal * 0.5 + lsdTransfer;
       wheelDriveTorque.FR = fTotal * 0.5 - lsdTransfer;
     }
     if (rDriveShare > 0) {
       const rTotal = totalDriveNm * rDriveShare;
+      const rDecel = totalEngBrakeNm * rDriveShare;
       const diffOmega = this.wheelOmega.RL - this.wheelOmega.RR;
-      const lsdTransfer = Math.max(-0.25, Math.min(0.25, -diffOmega * 0.04)) * lsdLock * Math.abs(rTotal);
+      const lsdBase = Math.abs(rTotal) * lsdAccelLock + rDecel * lsdDecelLock;
+      const lsdTransfer = Math.max(-0.28, Math.min(0.28, -diffOmega * 0.045)) * lsdBase;
       wheelDriveTorque.RL = rTotal * 0.5 + lsdTransfer;
       wheelDriveTorque.RR = rTotal * 0.5 - lsdTransfer;
     }
 
-    // 5. Braking & Handbrake torques (front-biased hydraulic brakes + rear handbrake lock)
+    // 5. Braking & Handbrake torques (load-proportional EBD + front safety margin + rear handbrake lock)
     const maxBrakeTorqueTotal = this.mass * 4.4; // generous realistic deceleration (~1.1-1.5G on slicks)
-    const brakeBiasFront = 0.62;
-    const footBrakeF = input.brake * maxBrakeTorqueTotal * brakeBiasFront * 0.5;
-    const footBrakeR = input.brake * maxBrakeTorqueTotal * (1 - brakeBiasFront) * 0.5;
+    const frontLoadSum = susp.loads.FL + susp.loads.FR;
+    const rearLoadSum = susp.loads.RL + susp.loads.RR;
+    const totalLoadSum = Math.max(100, frontLoadSum + rearLoadSum);
+    const brakeBiasFront = clamp(frontLoadSum / totalLoadSum + 0.06, 0.58, 0.76);
+    const footBrakeFrontAxle = input.brake * maxBrakeTorqueTotal * brakeBiasFront;
+    const footBrakeRearAxle = input.brake * maxBrakeTorqueTotal * (1 - brakeBiasFront);
     const handbrakeR = input.handbrake * maxBrakeTorqueTotal * 0.52;
 
     // 6. Compute forces at each of the 4 wheels
@@ -261,7 +380,7 @@ export class VehiclePhysics {
       const effectiveCamber = staticCamber - w.side * susp.roll * camberGain;
 
       // Tire friction circle forces in wheel local frame
-      const { fx: fLatW, fy: fLonW } = this.tires.computeForces(
+      const { fx: fLatW, fy: fLonW, lonTorqueStiffness } = this.tires.computeForces(
         key,
         susp.loads[key],
         vxWheel,
@@ -275,7 +394,29 @@ export class VehiclePhysics {
       );
 
       // Update wheel angular velocity (drive - tire reaction - brakes - rolling resistance)
-      const brakeNm = (w.isFront ? footBrakeF : footBrakeR + handbrakeR);
+      // Load-proportioned per-wheel EBD + progressive ABS on foot brake prevents trail-braking lockup spins
+      const axleLoadSum = w.isFront ? frontLoadSum : rearLoadSum;
+      const wheelLoadShare = axleLoadSum > 100 ? clamp(susp.loads[key] / axleLoadSum, 0.22, 0.78) : 0.5;
+      let footBrakeWheel = (w.isFront ? footBrakeFrontAxle : footBrakeRearAxle) * wheelLoadShare;
+      if (footBrakeWheel > 1 && speedMag > 4.0) {
+        const prevSlipRatio = this.tires.state[key].slipRatio;
+        if (prevSlipRatio < -0.14) {
+          const absFactor = clamp(1.0 - (-prevSlipRatio - 0.14) * 5.2, 0.12, 1.0);
+          footBrakeWheel *= absFactor;
+        }
+      }
+      // Per-wheel brake-TCS assist: gently clamps an overspinning driven wheel back into optimal slip window
+      let tcsBrakeNm = 0;
+      const isDrivenWheel = w.isFront ? fDriveShare > 0 : rDriveShare > 0;
+      if (tcsLevel > 0 && isDrivenWheel && input.throttle > 0.05 && input.handbrake < 0.2) {
+        const tcsSlipTargets = [0, 0.16, 0.125, 0.095, 0.07, 0.05];
+        const wheelSlip = this.tires.state[key].slipRatio;
+        if (wheelSlip > tcsSlipTargets[tcsLevel]) {
+          const excess = wheelSlip - tcsSlipTargets[tcsLevel];
+          tcsBrakeNm = Math.min(maxBrakeTorqueTotal * 0.45, excess * this.mass * (1.1 + tcsLevel * 0.55));
+        }
+      }
+      const brakeNm = (w.isFront ? footBrakeWheel : footBrakeWheel + handbrakeR) + tcsBrakeNm;
       const engBrakeShare = (w.isFront ? fDriveShare : rDriveShare) * 0.5 * engOut.engineBrakingNm;
       const tireReactionTorque = fLonW * this.wheelRadius;
       const rollingDragNm = susp.loads[key] * 0.011 * this.wheelRadius * Math.sign(this.wheelOmega[key]);
@@ -292,7 +433,9 @@ export class VehiclePhysics {
       }
 
       const prevOmega = this.wheelOmega[key];
-      this.wheelOmega[key] += (netWheelTorque / this.wheelInertia) * dt;
+      // Semi-implicit wheel angular integration prevents explicit Euler oscillation under extreme high-speed downforce
+      const effectiveWheelInertia = this.wheelInertia + dt * lonTorqueStiffness;
+      this.wheelOmega[key] += (netWheelTorque / effectiveWheelInertia) * dt;
       // Prevent brake from oscillating wheel omega sign near standstill
       if (brakeNm > 50 && prevOmega * this.wheelOmega[key] < 0) {
         this.wheelOmega[key] = 0;
@@ -324,8 +467,26 @@ export class VehiclePhysics {
     // Gravitational hill slope component along car forward axis
     sumFzCar += this.mass * this.currentSlopeAccelLon;
 
-    // Gentle aerodynamic yaw damping at high speed
-    sumYawTorque -= this.yawRate * (120 + speedMag * 18);
+    // High-speed aerodynamic yaw damping, weathervane directional stability & oversteer rate damping
+    const massScale = this.mass / 1280;
+    const aeroYawDamp = (120 + speedMag * 20 + vSq * 0.22) * massScale;
+    sumYawTorque -= this.yawRate * aeroYawDamp;
+
+    if (this.localVz > 12) {
+      // Aerodynamic weathervane restoring torque (center of lateral pressure behind CG straightens excess sideslip)
+      const rearAeroRatio = 1 + Math.min(2.5, (this.rearDownforceN / Math.max(1, this.mass * 9.80665)) * 0.85);
+      const weathervaneBeta = Math.max(0, absBeta - 0.045);
+      sumYawTorque +=
+        Math.sign(beta) * weathervaneBeta * vSq * 1.45 * massScale * rearAeroRatio * handbrakeAssistMask;
+
+      // Active high-speed oversteer damping: acts only when yaw rotation is diverging away from travel direction
+      if (isOversteering && absBeta > 0.038) {
+        const oversteerSeverity = clamp((absBeta - 0.038) * 8.0, 0, 1.6);
+        const oversteerDampTorque =
+          this.yawRate * this.yawInertia * (2.8 + 3.6 * highSpeedFactor) * oversteerSeverity * handbrakeAssistMask;
+        sumYawTorque -= oversteerDampTorque;
+      }
+    }
 
     // 8. Integrate linear & angular motion
     const axLocal = sumFxCar / this.mass;
@@ -456,6 +617,13 @@ export class VehiclePhysics {
       wheelCompressions: this.suspension.wheelCompressions,
       maxSlipUtil,
       drivetrain: this.setup.drivetrain,
+      fuelL: this.fuelL,
+      fuelCapacityL: this.fuelCapacityL,
+      fuelFraction: this.fuelCapacityL > 0 ? this.fuelL / this.fuelCapacityL : 0,
+      fuelRateLps: this.fuelRateLps,
+      tcsLevel: clamp(Math.round(this.setup.tcsLevel ?? 0), 0, 5),
+      tcsActive: this.tcsActive,
+      tcsIntervention: this.tcsIntervention,
       lapTime: this.lapTime,
       bestLap: this.bestLap,
       lapCount: this.lapCount,

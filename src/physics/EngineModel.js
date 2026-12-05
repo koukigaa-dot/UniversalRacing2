@@ -30,6 +30,8 @@ export class EngineModel {
       this.gear = setup.gearCount;
     }
     this.rpm = Math.min(this.rpm, setup.revLimit);
+    this.revLimiterActive = false;
+    this.revLimiterTimer = 0;
   }
 
   reset() {
@@ -56,6 +58,8 @@ export class EngineModel {
     this.gear = this.gear === -1 ? 0 : this.gear + 1;
     this.shiftTimer = this.shiftCutDuration;
     this.autoShiftCooldown = 0.32;
+    this.revLimiterActive = false;
+    this.revLimiterTimer = 0;
     return true;
   }
 
@@ -64,6 +68,8 @@ export class EngineModel {
     this.gear = this.gear - 1;
     this.shiftTimer = this.shiftCutDuration * 0.75;
     this.autoShiftCooldown = 0.28;
+    this.revLimiterActive = false;
+    this.revLimiterTimer = 0;
     // Slight throttle blip feel on downshift
     if (this.gear >= 1) {
       this.rpm = Math.min(this.setup.revLimit * 0.96, this.rpm + 650);
@@ -152,13 +158,15 @@ export class EngineModel {
     const isShifting = this.shiftTimer > 0;
     const effectiveThrottle = isShifting ? 0 : throttle;
 
-    // Soft/hard fuel-cut rev limiter bounce
+    // Soft/hard fuel-cut rev limiter bounce (always recovers once RPM drops below hysteresis band)
     if (this.rpm >= revLimit) {
       this.revLimiterActive = true;
       this.revLimiterTimer = 0.055;
-    } else if (this.revLimiterTimer > 0) {
-      this.revLimiterTimer -= dt;
-      if (this.revLimiterTimer <= 0 && this.rpm < revLimit - 140) {
+    } else {
+      if (this.revLimiterTimer > 0) {
+        this.revLimiterTimer = Math.max(0, this.revLimiterTimer - dt);
+      }
+      if (this.revLimiterActive && this.revLimiterTimer <= 0 && this.rpm < revLimit - 120) {
         this.revLimiterActive = false;
       }
     }
@@ -166,8 +174,8 @@ export class EngineModel {
     const rpmFrac = (this.rpm - this.idleRpm) / Math.max(1000, revLimit - this.idleRpm);
     const maxCurveTorqueKgfm = this.setup.maxTorque * this._getNormalizedTorqueCurve(rpmFrac);
 
-    // Engine braking friction torque when lifting off throttle
-    const engineDragKgfm = (0.06 + 0.14 * Math.max(0, rpmFrac)) * this.setup.maxTorque;
+    // Engine braking friction torque when lifting off throttle (moderated for stable high-speed lift-off)
+    const engineDragKgfm = (0.045 + 0.095 * Math.max(0, rpmFrac)) * this.setup.maxTorque;
 
     let netTorqueKgfm = 0;
     if (this.revLimiterActive) {

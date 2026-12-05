@@ -16,6 +16,7 @@ export const VEHICLE_CATEGORIES = [
     defaultLayout: 'front',
     defaultDrivetrain: 'FF',
     defaultEngine: 'I3',
+    fuelCapacityL: 30,
   },
   {
     id: 'compact',
@@ -31,6 +32,7 @@ export const VEHICLE_CATEGORIES = [
     defaultLayout: 'front',
     defaultDrivetrain: 'FF',
     defaultEngine: 'I4',
+    fuelCapacityL: 42,
   },
   {
     id: 'sedan',
@@ -46,6 +48,7 @@ export const VEHICLE_CATEGORIES = [
     defaultLayout: 'front',
     defaultDrivetrain: 'RWD',
     defaultEngine: 'I6',
+    fuelCapacityL: 58,
   },
   {
     id: 'suv',
@@ -61,6 +64,7 @@ export const VEHICLE_CATEGORIES = [
     defaultLayout: 'front',
     defaultDrivetrain: '4WD',
     defaultEngine: 'V6',
+    fuelCapacityL: 75,
   },
   {
     id: 'coupe',
@@ -76,6 +80,7 @@ export const VEHICLE_CATEGORIES = [
     defaultLayout: 'front',
     defaultDrivetrain: 'RWD',
     defaultEngine: 'I6',
+    fuelCapacityL: 55,
   },
   {
     id: 'sports',
@@ -91,6 +96,7 @@ export const VEHICLE_CATEGORIES = [
     defaultLayout: 'middle',
     defaultDrivetrain: 'RWD',
     defaultEngine: 'V8',
+    fuelCapacityL: 68,
   },
   {
     id: 'gt3',
@@ -106,6 +112,7 @@ export const VEHICLE_CATEGORIES = [
     defaultLayout: 'middle',
     defaultDrivetrain: 'RWD',
     defaultEngine: 'V10',
+    fuelCapacityL: 105,
   },
   {
     id: 'prototype',
@@ -121,6 +128,7 @@ export const VEHICLE_CATEGORIES = [
     defaultLayout: 'middle',
     defaultDrivetrain: 'RWD',
     defaultEngine: 'R4',
+    fuelCapacityL: 75,
   },
   {
     id: 'formula',
@@ -136,6 +144,7 @@ export const VEHICLE_CATEGORIES = [
     defaultLayout: 'middle',
     defaultDrivetrain: 'RWD',
     defaultEngine: 'V10',
+    fuelCapacityL: 110,
   },
 ];
 
@@ -233,6 +242,15 @@ export const DRIVETRAINS = [
   { id: 'FF', name: 'FF (前輪駆動)', frontDriveRatio: 1.0 },
   { id: 'RWD', name: 'FR / MR / RR (後輪駆動)', frontDriveRatio: 0.0 },
   { id: '4WD', name: '4WD (四輪駆動)', frontDriveRatio: 0.38 },
+];
+
+export const TCS_LEVELS = [
+  { level: 0, label: 'OFF', short: '介入なし' },
+  { level: 1, label: 'LV.1', short: '弱 / スポーツ' },
+  { level: 2, label: 'LV.2', short: '標準 / トラック' },
+  { level: 3, label: 'LV.3', short: '中 / 安定' },
+  { level: 4, label: 'LV.4', short: '強 / 雨天向き' },
+  { level: 5, label: 'LV.5', short: '最大介入' },
 ];
 
 export const WEATHER_PRESETS = [
@@ -423,34 +441,235 @@ export function createDefaultGearRatios(gearCount) {
   return [...(presets[gearCount] || presets[6])];
 }
 
-export function createDefaultCarSetup() {
-  const engine = getEngineById('V8');
-  return {
-    categoryId: 'sports',
+const CATEGORY_SETUP_PRESETS = {
+  kei: {
+    wheelId: 'spoke10',
+    bodyColor: '#f2b705',
+    tireId: 'CS',
+    downforceFront: 10,
+    downforceRear: 15,
+    gearCount: 5,
+    finalDrive: 4.40,
+    frontFreqHz: 1.9,
+    rearFreqHz: 1.9,
+    frontCamberDeg: -1.2,
+    rearCamberDeg: -1.0,
+    frontToeDeg: 0.0,
+    rearToeDeg: 0.15,
+  },
+  compact: {
+    wheelId: 'spoke10',
+    bodyColor: '#1462d6',
+    tireId: 'SH',
+    downforceFront: 20,
+    downforceRear: 30,
+    gearCount: 5,
+    finalDrive: 4.15,
+    frontFreqHz: 2.1,
+    rearFreqHz: 2.1,
+    frontCamberDeg: -1.5,
+    rearCamberDeg: -1.2,
+    frontToeDeg: 0.0,
+    rearToeDeg: 0.15,
+  },
+  sedan: {
+    wheelId: 'spoke10',
+    bodyColor: '#bcc6d4',
+    tireId: 'SM',
+    downforceFront: 30,
+    downforceRear: 45,
+    gearCount: 6,
+    finalDrive: 3.85,
+    frontFreqHz: 2.2,
+    rearFreqHz: 2.2,
+    frontCamberDeg: -1.6,
+    rearCamberDeg: -1.4,
+    frontToeDeg: -0.05,
+    rearToeDeg: 0.15,
+  },
+  suv: {
+    wheelId: 'deepdish',
+    bodyColor: '#0d4a31',
+    tireId: 'SH',
+    downforceFront: 15,
+    downforceRear: 25,
+    gearCount: 6,
+    finalDrive: 4.10,
+    frontFreqHz: 1.8,
+    rearFreqHz: 1.8,
+    frontCamberDeg: -1.2,
+    rearCamberDeg: -1.0,
+    frontToeDeg: 0.05,
+    rearToeDeg: 0.20,
+  },
+  coupe: {
+    wheelId: 'mesh',
+    bodyColor: '#434b56',
+    tireId: 'SS',
+    downforceFront: 45,
+    downforceRear: 65,
+    gearCount: 6,
+    finalDrive: 3.95,
+    frontFreqHz: 2.5,
+    rearFreqHz: 2.5,
+    frontCamberDeg: -2.0,
+    rearCamberDeg: -1.6,
+    frontToeDeg: -0.05,
+    rearToeDeg: 0.15,
+  },
+  sports: {
     wheelId: 'spoke5',
     bodyColor: '#d41c2c',
-
     tireId: 'RS',
     downforceFront: 80,
     downforceRear: 110,
-
-    drivetrain: 'RWD',
-    shiftMode: 'MT', // 'AT' | 'MT'
     gearCount: 6,
-    gearRatios: createDefaultGearRatios(6),
     finalDrive: 3.90,
+    frontFreqHz: 2.7,
+    rearFreqHz: 2.6,
+    frontCamberDeg: -2.0,
+    rearCamberDeg: -1.6,
+    frontToeDeg: -0.05,
+    rearToeDeg: 0.20,
+  },
+  gt3: {
+    wheelId: 'mesh',
+    bodyColor: '#f26518',
+    tireId: 'RM',
+    downforceFront: 210,
+    downforceRear: 290,
+    gearCount: 6,
+    finalDrive: 3.70,
+    frontFreqHz: 3.4,
+    rearFreqHz: 3.3,
+    frontCamberDeg: -2.8,
+    rearCamberDeg: -2.1,
+    frontToeDeg: -0.05,
+    rearToeDeg: 0.20,
+  },
+  prototype: {
+    wheelId: 'aerodisc',
+    bodyColor: '#f2f4f7',
+    tireId: 'RS',
+    downforceFront: 380,
+    downforceRear: 520,
+    gearCount: 6,
+    finalDrive: 3.55,
+    frontFreqHz: 4.1,
+    rearFreqHz: 4.0,
+    frontCamberDeg: -3.0,
+    rearCamberDeg: -2.2,
+    frontToeDeg: -0.05,
+    rearToeDeg: 0.20,
+  },
+  formula: {
+    wheelId: 'aerodisc',
+    bodyColor: '#d41c2c',
+    tireId: 'RS',
+    downforceFront: 560,
+    downforceRear: 780,
+    gearCount: 7,
+    finalDrive: 3.45,
+    frontFreqHz: 4.8,
+    rearFreqHz: 4.7,
+    frontCamberDeg: -3.2,
+    rearCamberDeg: -2.2,
+    frontToeDeg: -0.05,
+    rearToeDeg: 0.20,
+  },
+};
 
-    engineLayout: 'middle', // 'front' | 'middle' | 'rear'
+export function createDefaultCarSetup(categoryId = 'sports') {
+  const cat = getCategoryById(categoryId);
+  const preset = CATEGORY_SETUP_PRESETS[cat.id] || CATEGORY_SETUP_PRESETS.sports;
+  const engine = getEngineById(cat.defaultEngine);
+  const gearCount = preset.gearCount || 6;
+
+  return {
+    categoryId: cat.id,
+    wheelId: preset.wheelId,
+    bodyColor: preset.bodyColor,
+
+    tireId: preset.tireId,
+    downforceFront: Math.min(preset.downforceFront, cat.maxDownforceSetting),
+    downforceRear: Math.min(preset.downforceRear, cat.maxDownforceSetting),
+
+    drivetrain: cat.defaultDrivetrain,
+    shiftMode: 'MT', // 'AT' | 'MT'
+    tcsLevel: preset.tcsLevel ?? 2, // 0 (OFF) .. 5 (MAX)
+    gearCount,
+    gearRatios: createDefaultGearRatios(gearCount),
+    finalDrive: preset.finalDrive,
+
+    engineLayout: cat.defaultLayout, // 'front' | 'middle' | 'rear'
     engineTypeId: engine.id,
     revLimit: engine.defaultRevLimit,
     maxTorque: engine.defaultTorque,
 
     // Suspension: Natural Frequency (Hz) & Alignment (deg)
-    frontFreqHz: 2.6,
-    rearFreqHz: 2.8,
-    frontCamberDeg: -2.0,
-    rearCamberDeg: -1.6,
-    frontToeDeg: -0.05, // negative = toe-out, positive = toe-in
-    rearToeDeg: 0.15,
+    frontFreqHz: preset.frontFreqHz,
+    rearFreqHz: preset.rearFreqHz,
+    frontCamberDeg: preset.frontCamberDeg,
+    rearCamberDeg: preset.rearCamberDeg,
+    frontToeDeg: preset.frontToeDeg, // negative = toe-out, positive = toe-in
+    rearToeDeg: preset.rearToeDeg,
+  };
+}
+
+const clampNum = (val, min, max, fallback) => {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+};
+
+export function sanitizeCarSetup(categoryId, rawSetup = null) {
+  const cat = getCategoryById(categoryId);
+  const defaults = createDefaultCarSetup(cat.id);
+  if (!rawSetup || typeof rawSetup !== 'object') {
+    return defaults;
+  }
+
+  const merged = { ...defaults, ...rawSetup, categoryId: cat.id };
+  const engine = getEngineById(merged.engineTypeId);
+  const tire = getTireById(merged.tireId);
+  const wheel = WHEEL_DESIGNS.find((w) => w.id === merged.wheelId) || WHEEL_DESIGNS[0];
+  const drivetrain = DRIVETRAINS.find((d) => d.id === merged.drivetrain)?.id || defaults.drivetrain;
+  const engineLayout = ENGINE_LAYOUTS.find((l) => l.id === merged.engineLayout)?.id || defaults.engineLayout;
+  const shiftMode = merged.shiftMode === 'AT' ? 'AT' : 'MT';
+
+  const gearCount = Math.round(clampNum(merged.gearCount, 4, 8, defaults.gearCount));
+  const defaultRatios = createDefaultGearRatios(gearCount);
+  const rawRatios = Array.isArray(merged.gearRatios) ? merged.gearRatios : [];
+  const gearRatios = defaultRatios.map((defVal, idx) =>
+    clampNum(rawRatios[idx], 0.55, 4.80, defVal)
+  );
+
+  return {
+    categoryId: cat.id,
+    wheelId: wheel.id,
+    bodyColor: typeof merged.bodyColor === 'string' && merged.bodyColor.trim() ? merged.bodyColor : defaults.bodyColor,
+
+    tireId: tire.id,
+    downforceFront: clampNum(merged.downforceFront, 0, cat.maxDownforceSetting, defaults.downforceFront),
+    downforceRear: clampNum(merged.downforceRear, 0, cat.maxDownforceSetting, defaults.downforceRear),
+
+    drivetrain,
+    shiftMode,
+    tcsLevel: Math.round(clampNum(merged.tcsLevel, 0, 5, defaults.tcsLevel)),
+    gearCount,
+    gearRatios,
+    finalDrive: clampNum(merged.finalDrive, 2.20, 5.80, defaults.finalDrive),
+
+    engineLayout,
+    engineTypeId: engine.id,
+    revLimit: clampNum(merged.revLimit, 5000, engine.maxRevLimit, engine.defaultRevLimit),
+    maxTorque: clampNum(merged.maxTorque, engine.minTorqueLimit, engine.maxTorqueLimit, engine.defaultTorque),
+
+    frontFreqHz: clampNum(merged.frontFreqHz, 1.2, 5.5, defaults.frontFreqHz),
+    rearFreqHz: clampNum(merged.rearFreqHz, 1.2, 5.5, defaults.rearFreqHz),
+    frontCamberDeg: clampNum(merged.frontCamberDeg, -6.0, 1.0, defaults.frontCamberDeg),
+    rearCamberDeg: clampNum(merged.rearCamberDeg, -6.0, 1.0, defaults.rearCamberDeg),
+    frontToeDeg: clampNum(merged.frontToeDeg, -1.0, 1.0, defaults.frontToeDeg),
+    rearToeDeg: clampNum(merged.rearToeDeg, -1.0, 1.0, defaults.rearToeDeg),
   };
 }
