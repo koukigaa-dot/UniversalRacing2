@@ -1,63 +1,100 @@
-import { computeHorsepowerPS, getEngineById } from '../config/defaults.js';
+import {
+  SUPERCHARGER_SPEC,
+  computeEngineDynoCurve,
+  computeEngineOutputAtRpm,
+  computeHorsepowerPS,
+  computeTargetBoostBar,
+  getEngineById,
+  getTransmissionById,
+  getTurboById,
+} from '../config/defaults.js';
 
 /**
  * Engine & Transmission Physics Model
- * - Supports all 14 engine architectures with family-specific torque curves
- * - 4-8 speed manual (MT) or automatic (AT) gearbox with custom gear & final ratios
+ * - Supports all 14 engine architectures with displacement-governed realistic VE torque curves
+ * - Forced induction simulation: NA, Turbocharger (low/mid/high spool lag & boost), Supercharger (zero-lag belt boost)
+ * - Transmission architectures:
+ *     - SCT (Single-Clutch Transmission): authentic clutch disengagement & shift lag (220ms up / 180ms down), AT/MT selectable
+ *     - DCT (Dual-Clutch Transmission): pre-selected twin-clutch 35ms seamless torque handover, AT/MT selectable
+ *     - CVT (Continuously Variable Transmission): stepless pulley ratio holding peak-power RPM at WOT with zero shift lag
  * - Real-time PS calculation: PS = torque(kgf·m) * rpm / 716.2
  */
 export class EngineModel {
   constructor(setup) {
     this.setup = setup;
     this.engineSpec = getEngineById(setup.engineTypeId);
+    this.txSpec = getTransmissionById(setup.transmissionType);
+    this.peakPowerRpm = computeEngineDynoCurve(setup, 48).peakPowerRpm;
     this.idleRpm = 1000;
     this.rpm = this.idleRpm;
-    this.gear = 1; // -1 = R, 0 = N, 1..gearCount
+    this.gear = 1; // -1 = R, 0 = N, 1..gearCount (CVT uses 1 = D)
+    this.cvtRatio = 2.85;
     this.shiftTimer = 0;
-    this.shiftCutDuration = 0.08;
     this.autoShiftCooldown = 0;
     this.revLimiterActive = false;
     this.revLimiterTimer = 0;
     this.currentTorqueKgfm = 0;
     this.currentPowerPS = 0;
+    this.currentBoostBar = 0;
     this.clutchEngagement = 1.0;
   }
 
   applySetup(setup) {
     this.setup = setup;
     this.engineSpec = getEngineById(setup.engineTypeId);
-    if (this.gear > setup.gearCount) {
+    this.txSpec = getTransmissionById(setup.transmissionType);
+    this.peakPowerRpm = computeEngineDynoCurve(setup, 48).peakPowerRpm;
+    if (this.txSpec.id === 'CVT') {
+      if (this.gear > 1) this.gear = 1;
+    } else if (this.gear > setup.gearCount) {
       this.gear = setup.gearCount;
     }
     this.rpm = Math.min(this.rpm, setup.revLimit);
     this.revLimiterActive = false;
     this.revLimiterTimer = 0;
+    this.shiftTimer = 0;
+    if (setup.aspiration === 'NA') {
+      this.currentBoostBar = 0;
+    } else {
+      this.currentBoostBar = Math.min(this.currentBoostBar, setup.boostBar || 0);
+    }
   }
 
   reset() {
     this.rpm = this.idleRpm;
     this.gear = 1;
+    this.cvtRatio = this.txSpec.maxRatio || 3.45;
     this.shiftTimer = 0;
     this.autoShiftCooldown = 0;
     this.revLimiterActive = false;
     this.revLimiterTimer = 0;
     this.currentTorqueKgfm = 0;
     this.currentPowerPS = 0;
+    this.currentBoostBar = 0;
     this.clutchEngagement = 1.0;
   }
 
   getGearRatio(gear = this.gear) {
     if (gear === 0) return 0;
     if (gear === -1) return -3.35;
+    if (this.txSpec.id === 'CVT') return this.cvtRatio;
     const idx = Math.max(0, Math.min(gear - 1, this.setup.gearRatios.length - 1));
     return this.setup.gearRatios[idx] || 1.0;
   }
 
   shiftUp() {
+    if (this.txSpec.id === 'CVT') {
+      if (this.gear >= 1) return false;
+      this.gear = this.gear === -1 ? 0 : 1;
+      this.shiftTimer = 0;
+      this.revLimiterActive = false;
+      this.revLimiterTimer = 0;
+      return true;
+    }
     if (this.gear >= this.setup.gearCount) return false;
     this.gear = this.gear === -1 ? 0 : this.gear + 1;
-    this.shiftTimer = this.shiftCutDuration;
-    this.autoShiftCooldown = 0.32;
+    this.shiftTimer = this.txSpec.shiftCutDuration;
+    this.autoShiftCooldown = this.txSpec.id === 'DCT' ? 0.22 : 0.38;
     this.revLimiterActive = false;
     this.revLimiterTimer = 0;
     return true;
@@ -65,14 +102,21 @@ export class EngineModel {
 
   shiftDown() {
     if (this.gear <= -1) return false;
+    if (this.txSpec.id === 'CVT') {
+      this.gear = this.gear - 1;
+      this.shiftTimer = 0;
+      this.revLimiterActive = false;
+      this.revLimiterTimer = 0;
+      return true;
+    }
     this.gear = this.gear - 1;
-    this.shiftTimer = this.shiftCutDuration * 0.75;
-    this.autoShiftCooldown = 0.28;
+    this.shiftTimer = this.txSpec.downshiftCutDuration;
+    this.autoShiftCooldown = this.txSpec.id === 'DCT' ? 0.20 : 0.34;
     this.revLimiterActive = false;
     this.revLimiterTimer = 0;
     // Slight throttle blip feel on downshift
     if (this.gear >= 1) {
-      this.rpm = Math.min(this.setup.revLimit * 0.96, this.rpm + 650);
+      this.rpm = Math.min(this.setup.revLimit * 0.96, this.rpm + (this.txSpec.id === 'DCT' ? 750 : 600));
     }
     return true;
   }
@@ -130,9 +174,30 @@ export class EngineModel {
     if (this.autoShiftCooldown > 0) this.autoShiftCooldown = Math.max(0, this.autoShiftCooldown - dt);
 
     const revLimit = this.setup.revLimit;
+    const isCvt = this.txSpec.id === 'CVT';
 
-    // Automatic transmission (AT) logic for forward gears 1..N
-    if (this.setup.shiftMode === 'AT' && this.autoShiftCooldown <= 0) {
+    // Transmission shifting / CVT stepless pulley ratio control
+    if (isCvt) {
+      if (this.gear === 0 && throttle > 0.1) {
+        this.gear = 1;
+      } else if (this.gear > 1) {
+        this.gear = 1;
+      }
+      if (this.gear === 1) {
+        // CVT continuously adjusts pulley ratio to hold optimal RPM:
+        // WOT holds peak-power RPM; partial throttle glides smoothly at lower cruise RPM
+        const minR = this.txSpec.minRatio || 0.58;
+        const maxR = this.txSpec.maxRatio || 3.45;
+        const optimalHighRpm = Math.min(revLimit * 0.935, Math.max(this.idleRpm + 1500, this.peakPowerRpm));
+        const speedNorm = Math.min(1, Math.abs(vehicleSpeedMs) / 70);
+        const cruiseRpm = this.idleRpm + 750 + speedNorm * (optimalHighRpm - this.idleRpm) * 0.38;
+        const targetRpm = cruiseRpm + (optimalHighRpm - cruiseRpm) * Math.pow(throttle, 0.78);
+        const wheelRpm = Math.abs(drivenWheelOmega) * (60 / (2 * Math.PI));
+        const desiredTotalRatio = targetRpm / Math.max(85, wheelRpm);
+        const desiredPulley = Math.max(minR, Math.min(maxR, desiredTotalRatio / Math.max(0.5, this.setup.finalDrive)));
+        this.cvtRatio += (desiredPulley - this.cvtRatio) * Math.min(1, dt * 6.5);
+      }
+    } else if (this.setup.shiftMode === 'AT' && this.autoShiftCooldown <= 0) {
       if (this.gear === 0 && throttle > 0.1) {
         this.gear = 1;
       } else if (this.gear >= 1) {
@@ -156,7 +221,7 @@ export class EngineModel {
     const gearRatio = this.getGearRatio(this.gear);
     const totalRatio = gearRatio * this.setup.finalDrive;
     const isShifting = this.shiftTimer > 0;
-    const effectiveThrottle = isShifting ? 0 : throttle;
+    const effectiveThrottle = isShifting ? throttle * (this.txSpec.shiftThrottleRetain ?? 0) : throttle;
 
     // Soft/hard fuel-cut rev limiter bounce (always recovers once RPM drops below hysteresis band)
     if (this.rpm >= revLimit) {
@@ -172,9 +237,31 @@ export class EngineModel {
     }
 
     const rpmFrac = (this.rpm - this.idleRpm) / Math.max(1000, revLimit - this.idleRpm);
-    const maxCurveTorqueKgfm = this.setup.maxTorque * this._getNormalizedTorqueCurve(rpmFrac);
 
-    // Engine braking friction torque when lifting off throttle (moderated for stable high-speed lift-off)
+    // Real-time forced-induction boost spool simulation (NA / Turbo low-mid-high / Supercharger)
+    const asp = this.setup.aspiration || 'NA';
+    if (asp === 'NA') {
+      this.currentBoostBar = 0;
+    } else {
+      const wotTargetBoost = computeTargetBoostBar(this.setup, this.rpm);
+      const loadDemand = effectiveThrottle > 0.03 ? Math.pow(effectiveThrottle, 0.72) : 0;
+      const targetBoost = this.revLimiterActive ? wotTargetBoost * 0.45 : wotTargetBoost * loadDemand;
+      let upRate = SUPERCHARGER_SPEC.spoolUpRate;
+      let downRate = SUPERCHARGER_SPEC.spoolDownRate;
+      if (asp === 'TB') {
+        const tb = getTurboById(this.setup.turboType);
+        upRate = tb.spoolUpRate;
+        downRate = tb.spoolDownRate;
+      }
+      const rate = targetBoost >= this.currentBoostBar ? upRate : downRate;
+      this.currentBoostBar += (targetBoost - this.currentBoostBar) * Math.min(1, dt * rate);
+      if (this.currentBoostBar < 0.002 && targetBoost === 0) this.currentBoostBar = 0;
+    }
+
+    const curveOut = computeEngineOutputAtRpm(this.setup, this.rpm, this.currentBoostBar);
+    const maxCurveTorqueKgfm = curveOut.torqueKgfm;
+
+    // Engine braking friction torque when lifting off throttle (scales gently with displacement/base torque)
     const engineDragKgfm = (0.045 + 0.095 * Math.max(0, rpmFrac)) * this.setup.maxTorque;
 
     let netTorqueKgfm = 0;
@@ -204,6 +291,7 @@ export class EngineModel {
         gear: this.gear,
         powerPS: this.currentPowerPS,
         torqueKgfm: this.currentTorqueKgfm,
+        boostBar: this.currentBoostBar,
       };
     }
 
@@ -220,10 +308,11 @@ export class EngineModel {
       );
       this.rpm += (launchTargetRpm - this.rpm) * Math.min(1, dt * 12);
     } else {
-      this.clutchEngagement = isShifting ? 0.15 : 1.0;
+      // SCT fully disengages clutch during shift (0.0 -> clear shift lag!); DCT maintains partial torque overlap (0.65 -> seamless!)
+      this.clutchEngagement = isShifting ? (this.txSpec.shiftClutchMin ?? 0.0) : 1.0;
       const targetRpm = Math.max(this.idleRpm, wheelCoupledRpm);
-      // Slight elastic driveline compliance
-      this.rpm += (targetRpm - this.rpm) * Math.min(1, dt * 24);
+      const syncRate = isShifting ? (this.txSpec.id === 'DCT' ? 32 : 11) : 24;
+      this.rpm += (targetRpm - this.rpm) * Math.min(1, dt * syncRate);
     }
 
     this.rpm = Math.max(this.idleRpm * 0.85, Math.min(revLimit + 220, this.rpm));
@@ -247,6 +336,9 @@ export class EngineModel {
       gear: this.gear,
       powerPS: this.currentPowerPS,
       torqueKgfm: this.currentTorqueKgfm,
+      boostBar: this.currentBoostBar,
+      isShifting,
+      cvtRatio: this.cvtRatio,
     };
   }
 }

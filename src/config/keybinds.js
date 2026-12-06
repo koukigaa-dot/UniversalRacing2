@@ -12,6 +12,7 @@ export const KEYBIND_ACTIONS = [
   { id: 'garage', label: 'ガレージ', sub: 'Open Garage (Instant Apply)', hold: false },
   { id: 'camera', label: 'カメラ切替', sub: 'Switch Camera View', hold: false },
   { id: 'tcs', label: 'TCS切替', sub: 'Cycle Traction Control (0-5)', hold: false },
+  { id: 'respawn', label: '即時リスポーン', sub: 'Instant Respawn (Before Final Corner)', hold: false },
 ];
 
 export const DEFAULT_KEYBINDS = {
@@ -28,6 +29,7 @@ export const DEFAULT_KEYBINDS = {
   garage: { code: 'KeyG', key: 'g', label: 'G' },
   camera: { code: 'KeyC', key: 'c', label: 'C' },
   tcs: { code: 'KeyT', key: 't', label: 'T' },
+  respawn: { code: 'KeyR', key: 'r', label: 'R' },
 };
 
 export function formatKeyDisplay(event) {

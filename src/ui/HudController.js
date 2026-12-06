@@ -9,6 +9,9 @@ export class HudController {
 
     this.tachoCanvas = document.getElementById('gt-tacho-canvas');
     this.tachoCtx = this.tachoCanvas.getContext('2d');
+    this.boostPanel = document.getElementById('hud-boost-panel');
+    this.boostCanvas = document.getElementById('gt-boost-canvas');
+    this.boostCtx = this.boostCanvas ? this.boostCanvas.getContext('2d') : null;
     this.gCanvas = document.getElementById('gt-gmeter-canvas');
     this.gCtx = this.gCanvas.getContext('2d');
     this.mapCanvas = document.getElementById('gt-minimap-canvas');
@@ -28,6 +31,7 @@ export class HudController {
     this.elHintPause = document.getElementById('hint-key-pause');
     this.elHintCamera = document.getElementById('hint-key-camera');
     this.elHintTcs = document.getElementById('hint-key-tcs');
+    this.elHintRespawn = document.getElementById('hint-key-respawn');
 
     this.elShiftLights = document.getElementById('hud-shift-lights');
     this.shiftLeds = Array.from(this.elShiftLights.querySelectorAll('.shift-led'));
@@ -61,9 +65,11 @@ export class HudController {
     };
 
     this._setupHiDpiCanvas(this.tachoCanvas, 512, 112);
+    if (this.boostCanvas) this._setupHiDpiCanvas(this.boostCanvas, 124, 124);
     this._setupHiDpiCanvas(this.gCanvas, 110, 110);
     this._setupHiDpiCanvas(this.mapCanvas, 150, 120);
     this.flashTimer = 0;
+    this._displayManifoldBar = 0;
   }
 
   setTrackMap(trackData) {
@@ -128,6 +134,7 @@ export class HudController {
     if (bindings.pause) this.elHintPause.textContent = bindings.pause.label === 'BACKSPACE' ? 'BS' : bindings.pause.label;
     if (bindings.camera) this.elHintCamera.textContent = bindings.camera.label;
     if (bindings.tcs && this.elHintTcs) this.elHintTcs.textContent = bindings.tcs.label;
+    if (bindings.respawn && this.elHintRespawn) this.elHintRespawn.textContent = bindings.respawn.label;
   }
 
   update(telemetry, dt) {
@@ -138,11 +145,31 @@ export class HudController {
     this.elPowerPS.textContent = String(Math.round(telemetry.powerPS));
     this.elRpmNum.textContent = String(Math.round(telemetry.rpm));
 
-    const gearText = telemetry.gear === -1 ? 'R' : telemetry.gear === 0 ? 'N' : String(telemetry.gear);
+    const txType = telemetry.transmissionType || 'SCT';
+    const isCvt = txType === 'CVT';
+    const gearText =
+      telemetry.gear === -1
+        ? 'R'
+        : telemetry.gear === 0
+          ? 'N'
+          : isCvt
+            ? 'D'
+            : String(telemetry.gear);
     this.elGearVal.textContent = gearText;
     const nearRedline = telemetry.rpm >= telemetry.revLimit * 0.93;
     this.elGearVal.classList.toggle('redline', nearRedline);
-    this.elShiftMode.textContent = telemetry.shiftMode;
+    this.elShiftMode.textContent = isCvt ? 'CVT' : `${txType}·${telemetry.shiftMode}`;
+
+    // Turbo Boost Pressure Gauge (shown only when Turbocharger is equipped)
+    if (this.boostPanel && this.boostCtx) {
+      const isTurbo = telemetry.aspiration === 'TB';
+      this.boostPanel.classList.toggle('hidden', !isTurbo);
+      if (isTurbo) {
+        const targetBar = telemetry.manifoldBar ?? telemetry.boostBar ?? 0;
+        this._displayManifoldBar += (targetBar - this._displayManifoldBar) * Math.min(1, dt * 18);
+        this._drawBoostGauge(this._displayManifoldBar, telemetry.maxBoostBar || 1.5, telemetry.turboType || 'mid');
+      }
+    }
 
     // Pedals & steering
     this.elBrakeBar.style.height = `${Math.round(telemetry.brake * 100)}%`;
@@ -484,6 +511,120 @@ export class HudController {
     ctx.beginPath();
     ctx.arc(px, py, 2, 0, Math.PI * 2);
     ctx.fill();
+  }
+
+  _drawBoostGauge(manifoldBar, maxBoostBar, turboType) {
+    const ctx = this.boostCtx;
+    const S = 124;
+    const cx = S / 2;
+    const cy = S / 2;
+    const R = 50;
+
+    ctx.clearRect(0, 0, S, S);
+
+    // Dial sweep from 135° (bottom-left) clockwise to 405° (bottom-right), total 270°
+    const startAng = Math.PI * 0.75;
+    const totalSweep = Math.PI * 1.5;
+    const minBar = -0.6;
+    const dialMaxBar = Math.max(1.0, Math.ceil((maxBoostBar + 0.15) * 2) / 2); // clean 0.5 bar dial ceiling
+    const barToAngle = (b) => {
+      const t = Math.max(0, Math.min(1, (b - minBar) / (dialMaxBar - minBar)));
+      return startAng + t * totalSweep;
+    };
+
+    const zeroAng = barToAngle(0);
+    const setMaxAng = barToAngle(maxBoostBar);
+    const curAng = barToAngle(manifoldBar);
+
+    // Outer background track arc
+    ctx.lineWidth = 7;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, startAng, startAng + totalSweep);
+    ctx.stroke();
+
+    // Red high-boost warning zone arc near peak set boost
+    const redZoneStart = barToAngle(maxBoostBar * 0.80);
+    ctx.strokeStyle = 'rgba(255, 37, 59, 0.42)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, redZoneStart, setMaxAng);
+    ctx.stroke();
+
+    // Active glowing boost/vacuum arc from 0.0 bar to current manifold pressure
+    ctx.lineWidth = 7;
+    if (manifoldBar >= 0) {
+      const ratio = maxBoostBar > 0 ? manifoldBar / maxBoostBar : 0;
+      ctx.strokeStyle = ratio > 0.85 ? '#ff3047' : ratio > 0.50 ? '#ffaa2b' : '#38d6ff';
+      ctx.shadowColor = ctx.strokeStyle;
+      ctx.shadowBlur = 8;
+      ctx.beginPath();
+      ctx.arc(cx, cy, R, zeroAng, curAng);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+    } else {
+      ctx.strokeStyle = 'rgba(110, 165, 235, 0.65)';
+      ctx.beginPath();
+      ctx.arc(cx, cy, R, curAng, zeroAng);
+      ctx.stroke();
+    }
+
+    // Tick marks (0, 0.5, 1.0, ... up to dialMaxBar)
+    ctx.lineCap = 'butt';
+    ctx.font = '700 8.5px Rajdhani, Inter, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const tickStep = dialMaxBar > 2.2 ? 1.0 : 0.5;
+    for (let b = 0; b <= dialMaxBar + 0.001; b += tickStep) {
+      const a = barToAngle(b);
+      const cosA = Math.cos(a);
+      const sinA = Math.sin(a);
+      ctx.strokeStyle = b >= maxBoostBar * 0.8 ? '#ff5566' : 'rgba(230, 240, 255, 0.75)';
+      ctx.lineWidth = b === 0 ? 2 : 1.2;
+      ctx.beginPath();
+      ctx.moveTo(cx + cosA * (R - 7), cy + sinA * (R - 7));
+      ctx.lineTo(cx + cosA * (R + 2), cy + sinA * (R + 2));
+      ctx.stroke();
+
+      const lx = cx + cosA * (R - 15);
+      const ly = cy + sinA * (R - 15);
+      ctx.fillStyle = b >= maxBoostBar * 0.8 ? '#ff6a78' : 'rgba(210, 226, 248, 0.78)';
+      ctx.fillText(b % 1 === 0 ? String(b) : b.toFixed(1), lx, ly);
+    }
+
+    // Sweeping needle
+    const cosN = Math.cos(curAng);
+    const sinN = Math.sin(curAng);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2;
+    ctx.shadowColor = 'rgba(255, 48, 71, 0.75)';
+    ctx.shadowBlur = 5;
+    ctx.beginPath();
+    ctx.moveTo(cx - cosN * 8, cy - sinN * 8);
+    ctx.lineTo(cx + cosN * (R - 4), cy + sinN * (R - 4));
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+
+    // Center hub cap
+    ctx.fillStyle = '#e6192e';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 3.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Header tag & live digital boost readout
+    ctx.fillStyle = 'rgba(180, 200, 228, 0.78)';
+    ctx.font = '700 8.5px Rajdhani, Inter, sans-serif';
+    ctx.fillText('BOOST', cx, cy - 16);
+
+    const sign = manifoldBar > 0.005 ? '+' : '';
+    ctx.fillStyle = manifoldBar >= maxBoostBar * 0.85 ? '#ff5868' : manifoldBar > 0.05 ? '#ffffff' : '#94b8e6';
+    ctx.font = '700 15px Rajdhani, Inter, sans-serif';
+    ctx.fillText(`${sign}${manifoldBar.toFixed(2)}`, cx, cy + 20);
+
+    const tbLabel = turboType === 'low' ? 'BAR · LOW' : turboType === 'high' ? 'BAR · HIGH' : 'BAR · MID';
+    ctx.fillStyle = 'rgba(170, 194, 224, 0.68)';
+    ctx.font = '700 8px Rajdhani, Inter, sans-serif';
+    ctx.fillText(tbLabel, cx, cy + 33);
   }
 
   _formatLapTime(seconds) {

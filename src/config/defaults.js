@@ -1,5 +1,5 @@
 // Canonical specifications for Universal Racing 2
-// 9 vehicle categories, 14 circuits (16 layouts), 10 tire compounds, 14 engine types
+// 10 vehicle categories, 24 circuits (27 layouts), 10 tire compounds, 14 engine types
 
 export const VEHICLE_CATEGORIES = [
   {
@@ -146,6 +146,24 @@ export const VEHICLE_CATEGORIES = [
     defaultEngine: 'V10',
     fuelCapacityL: 110,
   },
+  {
+    id: 'fancar',
+    name: 'X2014 ファンカー',
+    en: 'X2014 Fan Car',
+    baseMass: 545,
+    wheelbase: 3.12,
+    trackWidth: 1.88,
+    cgHeight: 0.24,
+    baseDragArea: 0.36,
+    baseDownforce: 4.0,
+    fanSuctionN: 16500, // Active rear suction fan: speed-independent ground-effect downforce (~1,680 kgf peak, zero aero drag)
+    brakeTorquePerKg: 7.5, // Carbon-ceramic high-downforce braking system
+    maxDownforceSetting: 1800,
+    defaultLayout: 'middle',
+    defaultDrivetrain: 'RWD',
+    defaultEngine: 'V10',
+    fuelCapacityL: 100,
+  },
 ];
 
 export const WHEEL_DESIGNS = [
@@ -185,7 +203,7 @@ export const TIRE_TYPES = [
   { id: 'RW', code: 'RW', group: 'レーシング', name: 'レーシング・レイン', grip: 1.18, optTempMin: 45, optTempMax: 78, wearRate: 1.65, wetGrip: 1.36, heatRate: 1.55 },
 ];
 
-// Displacement per cylinder hierarchy:
+// Displacement per cylinder hierarchy (larger per-cylinder displacement => lower-revving, higher low-end torque):
 // Inline (500cc) === Flat (500cc) < Rotary (654cc) < V (750cc) < W (900cc)
 export const ENGINE_FAMILY_DISPLACEMENT_CC = {
   inline: 500,
@@ -195,26 +213,90 @@ export const ENGINE_FAMILY_DISPLACEMENT_CC = {
   w: 900,
 };
 
-// 14 Engine Architectures (Strictly ordered by cylinder count for maxRevLimit and family displacement for maxTorqueLimit)
+export const ASPIRATION_TYPES = [
+  { id: 'NA', name: 'NA（自然吸気）', short: 'NA', desc: 'ラグゼロの鋭いレスポンスと澄んだ高回転サウンド' },
+  { id: 'TB', name: 'TB（ターボ）', short: 'TB', desc: '排気エネルギー過給による高ブースト＆圧倒的パワー' },
+  { id: 'SC', name: 'SC（スーパーチャージャー）', short: 'SC', desc: 'クランク直結でラグゼロ・低回転から極太トルク' },
+];
+
+export const TURBO_TYPES = [
+  {
+    id: 'low',
+    name: '低回転型ターボ',
+    short: 'LOW',
+    maxBoostBar: 1.2,
+    defaultBoostBar: 0.85,
+    spoolStartFrac: 0.10,
+    fullBoostFrac: 0.28,
+    topEndDecayStart: 0.68,
+    topEndRetain: 0.72,
+    spoolUpRate: 7.8,
+    spoolDownRate: 6.5,
+    desc: '小型タービンで低中速から鋭く加給（最大 1.20 bar）',
+  },
+  {
+    id: 'mid',
+    name: '中回転型ターボ',
+    short: 'MID',
+    maxBoostBar: 2.0,
+    defaultBoostBar: 1.35,
+    spoolStartFrac: 0.20,
+    fullBoostFrac: 0.46,
+    topEndDecayStart: 0.84,
+    topEndRetain: 0.88,
+    spoolUpRate: 4.8,
+    spoolDownRate: 5.2,
+    desc: '扱いやすさと高出力の万能バランス型（最大 2.00 bar）',
+  },
+  {
+    id: 'high',
+    name: '高回転型ターボ',
+    short: 'HIGH',
+    maxBoostBar: 3.0,
+    defaultBoostBar: 2.00,
+    spoolStartFrac: 0.34,
+    fullBoostFrac: 0.66,
+    topEndDecayStart: 0.96,
+    topEndRetain: 1.00,
+    spoolUpRate: 2.8,
+    spoolDownRate: 4.5,
+    desc: '大型タービンで高回転域に爆発的パワー（最大 3.00 bar）',
+  },
+];
+
+export const SUPERCHARGER_SPEC = {
+  maxBoostBar: 1.5,
+  defaultBoostBar: 0.95,
+  idleBoostRatio: 0.80,
+  fullBoostFrac: 0.32,
+  parasiticStartFrac: 0.72,
+  topEndRetain: 0.86,
+  spoolUpRate: 28.0,
+  spoolDownRate: 24.0,
+};
+
+// 14 Engine Architectures:
+// Strictly ordered so larger per-cylinder displacement => lower maxRevLimit & lower-RPM torque peak!
+// 500cc (Inline/Flat: 12,000–14,000 rpm) > 654cc (Rotary: 11,000–11,500 rpm) > 750cc (V: 9,000–9,800 rpm) > 900cc (W: 7,000–7,200 rpm)
 export const ENGINE_TYPES = [
-  { id: 'I3', name: '直列3気筒', family: 'inline', cylinders: 3, maxRevLimit: 8000, defaultRevLimit: 7000, torqueFactor: 1.0 },
-  { id: 'I4', name: '直列4気筒', family: 'inline', cylinders: 4, maxRevLimit: 9500, defaultRevLimit: 7800, torqueFactor: 1.0 },
-  { id: 'I6', name: '直列6気筒', family: 'inline', cylinders: 6, maxRevLimit: 11500, defaultRevLimit: 8200, torqueFactor: 1.0 },
+  { id: 'I3', name: '直列3気筒', family: 'inline', cylinders: 3, maxRevLimit: 12000, defaultRevLimit: 9200, naPeakTorqueFrac: 0.76, torqueFactor: 1.0 },
+  { id: 'I4', name: '直列4気筒', family: 'inline', cylinders: 4, maxRevLimit: 13000, defaultRevLimit: 9800, naPeakTorqueFrac: 0.77, torqueFactor: 1.0 },
+  { id: 'I6', name: '直列6気筒', family: 'inline', cylinders: 6, maxRevLimit: 14000, defaultRevLimit: 10500, naPeakTorqueFrac: 0.78, torqueFactor: 1.0 },
 
-  { id: 'F4', name: '水平対向4気筒', family: 'flat', cylinders: 4, maxRevLimit: 9500, defaultRevLimit: 7800, torqueFactor: 1.0 },
-  { id: 'F6', name: '水平対向6気筒', family: 'flat', cylinders: 6, maxRevLimit: 11500, defaultRevLimit: 8600, torqueFactor: 1.0 },
+  { id: 'F4', name: '水平対向4気筒', family: 'flat', cylinders: 4, maxRevLimit: 13000, defaultRevLimit: 9600, naPeakTorqueFrac: 0.76, torqueFactor: 1.0 },
+  { id: 'F6', name: '水平対向6気筒', family: 'flat', cylinders: 6, maxRevLimit: 14000, defaultRevLimit: 10500, naPeakTorqueFrac: 0.78, torqueFactor: 1.0 },
 
-  { id: 'R2', name: '2ローター ロータリー', family: 'rotary', cylinders: 2, maxRevLimit: 10500, defaultRevLimit: 9000, torqueFactor: 1.15 },
-  { id: 'R4', name: '4ローター ロータリー', family: 'rotary', cylinders: 4, maxRevLimit: 13000, defaultRevLimit: 10500, torqueFactor: 1.25 },
+  { id: 'R2', name: '2ローター ロータリー', family: 'rotary', cylinders: 2, maxRevLimit: 11000, defaultRevLimit: 9000, naPeakTorqueFrac: 0.70, torqueFactor: 1.15 },
+  { id: 'R4', name: '4ローター ロータリー', family: 'rotary', cylinders: 4, maxRevLimit: 11500, defaultRevLimit: 9500, naPeakTorqueFrac: 0.71, torqueFactor: 1.25 },
 
-  { id: 'V6', name: 'V型6気筒', family: 'v', cylinders: 6, maxRevLimit: 11500, defaultRevLimit: 8500, torqueFactor: 1.0 },
-  { id: 'V8', name: 'V型8気筒', family: 'v', cylinders: 8, maxRevLimit: 13500, defaultRevLimit: 9000, torqueFactor: 1.0 },
-  { id: 'V10', name: 'V型10気筒', family: 'v', cylinders: 10, maxRevLimit: 16500, defaultRevLimit: 12500, torqueFactor: 1.0 },
-  { id: 'V12', name: 'V型12気筒', family: 'v', cylinders: 12, maxRevLimit: 18000, defaultRevLimit: 12000, torqueFactor: 1.0 },
-  { id: 'V16', name: 'V型16気筒', family: 'v', cylinders: 16, maxRevLimit: 19500, defaultRevLimit: 11000, torqueFactor: 1.0 },
+  { id: 'V6', name: 'V型6気筒', family: 'v', cylinders: 6, maxRevLimit: 9000, defaultRevLimit: 7600, naPeakTorqueFrac: 0.59, torqueFactor: 1.0 },
+  { id: 'V8', name: 'V型8気筒', family: 'v', cylinders: 8, maxRevLimit: 9200, defaultRevLimit: 7800, naPeakTorqueFrac: 0.58, torqueFactor: 1.0 },
+  { id: 'V10', name: 'V型10気筒', family: 'v', cylinders: 10, maxRevLimit: 9600, defaultRevLimit: 8200, naPeakTorqueFrac: 0.60, torqueFactor: 1.0 },
+  { id: 'V12', name: 'V型12気筒', family: 'v', cylinders: 12, maxRevLimit: 9800, defaultRevLimit: 8400, naPeakTorqueFrac: 0.61, torqueFactor: 1.0 },
+  { id: 'V16', name: 'V型16気筒', family: 'v', cylinders: 16, maxRevLimit: 9400, defaultRevLimit: 8000, naPeakTorqueFrac: 0.57, torqueFactor: 1.0 },
 
-  { id: 'W16', name: 'W型16気筒', family: 'w', cylinders: 16, maxRevLimit: 19500, defaultRevLimit: 9500, torqueFactor: 1.0 },
-  { id: 'W24', name: 'W型24気筒', family: 'w', cylinders: 24, maxRevLimit: 21000, defaultRevLimit: 10000, torqueFactor: 1.0 },
+  { id: 'W16', name: 'W型16気筒', family: 'w', cylinders: 16, maxRevLimit: 7200, defaultRevLimit: 6200, naPeakTorqueFrac: 0.46, torqueFactor: 1.0 },
+  { id: 'W24', name: 'W型24気筒', family: 'w', cylinders: 24, maxRevLimit: 7000, defaultRevLimit: 6000, naPeakTorqueFrac: 0.44, torqueFactor: 1.0 },
 ].map((eng) => {
   const dispPerCyl = ENGINE_FAMILY_DISPLACEMENT_CC[eng.family];
   const totalDispCC = Math.round(dispPerCyl * eng.cylinders);
@@ -244,6 +326,44 @@ export const DRIVETRAINS = [
   { id: '4WD', name: '4WD (四輪駆動)', frontDriveRatio: 0.38 },
 ];
 
+export const TRANSMISSION_TYPES = [
+  {
+    id: 'SCT',
+    name: 'SCT（シングルクラッチ）',
+    short: 'SCT',
+    shiftCutDuration: 0.22,
+    downshiftCutDuration: 0.18,
+    shiftClutchMin: 0.0,
+    shiftThrottleRetain: 0.0,
+    supportsManual: true,
+    desc: '単板クラッチ式。変速時に明確な駆動抜け・変速ラグが発生（AT/MT選択可）',
+  },
+  {
+    id: 'DCT',
+    name: 'DCT（デュアルクラッチ）',
+    short: 'DCT',
+    shiftCutDuration: 0.035,
+    downshiftCutDuration: 0.035,
+    shiftClutchMin: 0.65,
+    shiftThrottleRetain: 0.55,
+    supportsManual: true,
+    desc: '2系統クラッチで次段を先読み。電光石火のシームレス変速（AT/MT選択可）',
+  },
+  {
+    id: 'CVT',
+    name: 'CVT（無段変速機）',
+    short: 'CVT',
+    shiftCutDuration: 0.0,
+    downshiftCutDuration: 0.0,
+    shiftClutchMin: 1.0,
+    shiftThrottleRetain: 1.0,
+    minRatio: 0.58,
+    maxRatio: 3.45,
+    supportsManual: false,
+    desc: '変速ショック・ラグゼロの無段変速。全開時は最高出力回転数付近を維持',
+  },
+];
+
 export const TCS_LEVELS = [
   { level: 0, label: 'OFF', short: '介入なし' },
   { level: 1, label: 'LV.1', short: '弱 / スポーツ' },
@@ -260,7 +380,7 @@ export const WEATHER_PRESETS = [
   { id: 'heavy_rain', name: '雨天 (WET)', icon: '🌧', surfaceMu: 0.58, wetness: 0.92, fogDensity: 0.0028, skyTop: 0x1e2736, skyBottom: 0x4a5566, ambient: 0.38 },
 ];
 
-// 14 Venues / 16 Layouts
+// 24 Venues / 27 Layouts
 export const CIRCUITS = [
   {
     id: 'suzuka',
@@ -404,6 +524,107 @@ export const CIRCUITS = [
       { id: 'rbr_gp', name: 'GPレイアウト', lengthM: 4318, elevationM: 63.5, corners: 10, description: 'アルプスの麓に広がる激しいアップダウンとハードブレーキング、高速2連続左コーナーが特徴のハイスピードコース。' },
     ],
   },
+  {
+    id: 'watkins_glen',
+    name: 'ワトキンス・グレン',
+    en: 'Watkins Glen International',
+    country: 'USA',
+    feature: '高速S字・ブーツ',
+    layouts: [
+      { id: 'watkins_glen_gp', name: 'フルコース (Boot)', lengthM: 5448, elevationM: 37.6, corners: 11, description: 'ニューヨーク州の丘陵を駆け抜けるアメリカ伝統の高速サーキット。全開で登るエセズからバックストレート、ザ・ブーツへと続く流れるようなレイアウト。' },
+    ],
+  },
+  {
+    id: 'bathurst',
+    name: 'マウント・パノラマ',
+    en: 'Mount Panorama Circuit (Bathurst)',
+    country: 'AUSTRALIA',
+    feature: '標高差174mの公道山岳',
+    layouts: [
+      { id: 'bathurst_gp', name: 'バサースト', lengthM: 6197, elevationM: 173.5, corners: 23, description: '標高差174mを一気に駆け上がり、壁に囲まれたスカイライン〜ディッパーを急降下してコンロッドストレートへ抜ける世界屈指の公道山岳コース。' },
+    ],
+  },
+  {
+    id: 'road_atlanta',
+    name: 'ミシュラン・レースウェイ',
+    en: 'Michelin Raceway Road Atlanta',
+    country: 'USA',
+    feature: '下りS字＆高速最終',
+    layouts: [
+      { id: 'road_atlanta_gp', name: 'ロード・アトランタ', lengthM: 4090, elevationM: 35.7, corners: 12, description: 'プチ・ル・マン開催地として知られるジョージア州の高速サーキット。ブラインドの1コーナーから連続下りS字、豪快に駆け下りる最終コーナーが圧巻。' },
+    ],
+  },
+  {
+    id: 'yas_marina',
+    name: 'ヤス・マリーナ・サーキット',
+    en: 'Yas Marina Circuit',
+    country: 'UAE',
+    feature: '2本の超ロング直線',
+    layouts: [
+      { id: 'yas_marina_gp', name: 'GPレイアウト', lengthM: 5294, elevationM: 6.5, corners: 16, description: 'アブダビの人工島に築かれた近代的F1サーキット。ヘアピンからのロングストレートと高速バンク左コーナー、テクニカルなマリーナ区間が融合。' },
+    ],
+  },
+  {
+    id: 'montreal',
+    name: 'ジル・ヴィルヌーヴ・サーキット',
+    en: 'Circuit Gilles-Villeneuve',
+    country: 'CANADA',
+    feature: 'チャンピオンズウォール',
+    layouts: [
+      { id: 'montreal_gp', name: 'GPレイアウト', lengthM: 4364, elevationM: 8.3, corners: 14, description: 'モントリオールのノートルダム島に設営されるストップ＆ゴー高速コース。連続シケインと最終コーナーの「チャンピオンズウォール」が名物。' },
+    ],
+  },
+  {
+    id: 'sugo',
+    name: 'スポーツランドSUGO',
+    en: 'Sportsland SUGO',
+    country: 'JAPAN',
+    feature: '勾配10%の最終コーナー',
+    layouts: [
+      { id: 'sugo_gp', name: 'インターナショナルレーシングコース', lengthM: 3583, elevationM: 77.9, corners: 12, description: '宮城県の山間に広がる「魔物が棲む」テクニカルサーキット。激しい高低差とハイスピードS字、最大10%の上り勾配となる名物最終コーナーが特徴。' },
+    ],
+  },
+  {
+    id: 'okayama',
+    name: '岡山国際サーキット',
+    en: 'Okayama International Circuit',
+    country: 'JAPAN',
+    feature: '中低速テクニカル',
+    layouts: [
+      { id: 'okayama_gp', name: 'レーシングコース', lengthM: 3699, elevationM: 25.3, corners: 13, description: 'かつてF1パシフィックGPも開催されたテクニカルコース。アトウッドカーブからのバックストレートとヘアピン、リボルバー〜パイパーの複合区間が鍵。' },
+    ],
+  },
+  {
+    id: 'willow_springs',
+    name: 'ウィロースプリングス',
+    en: 'Willow Springs International Raceway',
+    country: 'USA',
+    feature: '砂漠の超高速コース',
+    layouts: [
+      { id: 'willow_springs_gp', name: 'ビッグウィロー', lengthM: 3946, elevationM: 46.2, corners: 9, description: '「西部最速のコース」と称されるカリフォルニア砂漠の名門サーキット。超高速のTurn 2・Turn 8・最終Turn 9で度胸と空力バランスが試される。' },
+    ],
+  },
+  {
+    id: 'motegi',
+    name: 'モビリティリゾートもてぎ',
+    en: 'Mobility Resort Motegi',
+    country: 'JAPAN',
+    feature: '強烈ストップ＆ゴー',
+    layouts: [
+      { id: 'motegi_road', name: 'ロードコース', lengthM: 4813, elevationM: 28.5, corners: 14, description: '栃木県の森に囲まれた世界基準のロードコース。複数のストレートとハードブレーキングコーナーが連続し、ブレーキ性能と立ち上がりトラクションが勝負を分ける。' },
+    ],
+  },
+  {
+    id: 'daytona',
+    name: 'デイトナ・スピードウェイ',
+    en: 'Daytona International Speedway',
+    country: 'USA',
+    feature: '2レイアウト収録',
+    layouts: [
+      { id: 'daytona_road', name: 'ロードコース (24h)', lengthM: 5762, elevationM: 4.3, corners: 12, description: 'デイトナ24時間耐久レース仕様の複合コース。フラットなテクニカル・インフィールドから最大31°バンクの高速オーバル区間とル・マンシケイン（バスストップ）へ飛び込む迫力のレイアウト。' },
+      { id: 'daytona_oval', name: 'オーバル (Tri-Oval)', lengthM: 4018, elevationM: 4.2, corners: 4, description: 'デイトナ500の舞台となる全長2.5マイルの超高速トライオーバル。コーナー最大31°・フロント18°の急バンクを全開で駆け抜ける超高速バトルが醍醐味。' },
+    ],
+  },
 ];
 
 export function getCircuitById(circuitId) {
@@ -412,6 +633,162 @@ export function getCircuitById(circuitId) {
 
 export function getEngineById(engineId) {
   return ENGINE_TYPES.find((e) => e.id === engineId) || ENGINE_TYPES[0];
+}
+
+export function getTurboById(turboId) {
+  return TURBO_TYPES.find((t) => t.id === turboId) || TURBO_TYPES[1];
+}
+
+export function getTransmissionById(txId) {
+  return TRANSMISSION_TYPES.find((t) => t.id === txId) || TRANSMISSION_TYPES[0];
+}
+
+export function getMaxBoostBar(aspiration, turboType = 'mid') {
+  if (aspiration === 'TB') return getTurboById(turboType).maxBoostBar;
+  if (aspiration === 'SC') return SUPERCHARGER_SPEC.maxBoostBar;
+  return 0;
+}
+
+export function getDefaultBoostBar(aspiration, turboType = 'mid') {
+  if (aspiration === 'TB') return getTurboById(turboType).defaultBoostBar;
+  if (aspiration === 'SC') return SUPERCHARGER_SPEC.defaultBoostBar;
+  return 0;
+}
+
+function smoothStep(edge0, edge1, x) {
+  const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(1e-5, edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Realistic NA Volumetric Efficiency (VE) torque curve normalized so peak = 1.0.
+ * Larger per-cylinder displacement yields stronger low-end breathing and an earlier peak/rolloff.
+ */
+export function computeBaseNATorqueNorm(engineSpec, rpmFrac) {
+  const f = Math.max(0, Math.min(1.06, rpmFrac));
+  const disp = engineSpec.dispPerCyl || 500;
+  // Normalize displacement across [500cc .. 900cc] -> [0 .. 1]
+  const dispT = Math.max(0, Math.min(1, (disp - 500) / 400));
+  const peakPos = engineSpec.naPeakTorqueFrac ?? (0.77 - 0.32 * dispT);
+
+  // Larger cylinders fill better at low RPM; small high-rev cylinders come "on cam" higher up
+  const lowFloor = 0.50 + 0.26 * dispT;
+  const highEndDrop = 0.14 + 0.24 * dispT; // 500cc holds ~86% at redline; 900cc tapers to ~62%
+
+  let ve;
+  if (f <= peakPos) {
+    const u = (peakPos - f) / Math.max(0.15, peakPos);
+    // Asymmetric intake resonance rise (camshaft / runner tuning)
+    ve = lowFloor + (1.0 - lowFloor) * Math.exp(-Math.pow(u, 1.75) * 1.45);
+  } else {
+    const u = (f - peakPos) / Math.max(0.15, 1.0 - peakPos);
+    // Realistic high-RPM intake flow choke & friction rolloff
+    ve = 1.0 - highEndDrop * Math.pow(Math.min(1.15, u), 1.65);
+  }
+
+  // Soft volumetric cutoff right past redline
+  if (f > 0.97) {
+    ve -= (f - 0.97) * 2.8;
+  }
+  return Math.max(0.28, Math.min(1.0, ve));
+}
+
+/**
+ * Steady-state target boost pressure (bar) at full throttle for a given setup & RPM.
+ */
+export function computeTargetBoostBar(setup, rpm) {
+  const asp = setup.aspiration || 'NA';
+  if (asp === 'NA') return 0;
+
+  const revLimit = Math.max(4000, setup.revLimit || 8000);
+  const idleRpm = 1000;
+  const f = Math.max(0, Math.min(1.05, (rpm - idleRpm) / Math.max(1000, revLimit - idleRpm)));
+  const maxBar = getMaxBoostBar(asp, setup.turboType);
+  const setBar = Math.max(0, Math.min(maxBar, Number(setup.boostBar ?? getDefaultBoostBar(asp, setup.turboType))));
+
+  if (asp === 'SC') {
+    const sc = SUPERCHARGER_SPEC;
+    const ramp = sc.idleBoostRatio + (1 - sc.idleBoostRatio) * smoothStep(0.0, sc.fullBoostFrac, f);
+    const highFade = 1.0 - (1.0 - sc.topEndRetain) * smoothStep(sc.parasiticStartFrac, 1.0, f);
+    return setBar * ramp * highFade;
+  }
+
+  // Turbocharger (low / mid / high)
+  const tb = getTurboById(setup.turboType);
+  const spool = 0.04 + 0.96 * smoothStep(tb.spoolStartFrac, tb.fullBoostFrac, f);
+  const topFade = 1.0 - (1.0 - tb.topEndRetain) * smoothStep(tb.topEndDecayStart, 1.0, f);
+  return setBar * spool * topFade;
+}
+
+/**
+ * Evaluates realistic engine torque (kgf·m) and horsepower (PS) at a given RPM.
+ * Shared by both EngineModel.js (live driving physics) and GarageModal.js (dyno curve chart).
+ */
+export function computeEngineOutputAtRpm(setup, rpm, actualBoostBar = null) {
+  const eng = getEngineById(setup.engineTypeId);
+  const revLimit = Math.max(4000, setup.revLimit || eng.defaultRevLimit);
+  const idleRpm = 1000;
+  const f = Math.max(0, Math.min(1.06, (rpm - idleRpm) / Math.max(1000, revLimit - idleRpm)));
+  const asp = setup.aspiration || 'NA';
+
+  const naNorm = computeBaseNATorqueNorm(eng, f);
+  const boostBar = actualBoostBar !== null ? Math.max(0, actualBoostBar) : computeTargetBoostBar(setup, rpm);
+
+  let boostMult = 1.0;
+  if (asp === 'TB') {
+    // Lower static compression off-boost (0.94), strong real-world manifold pressure torque gain (+72%/bar)
+    boostMult = 0.94 + boostBar * 0.72;
+  } else if (asp === 'SC') {
+    // Belt-driven crank supercharger: immediate low-end gain (+64%/bar) with minor high-RPM parasitic drag
+    boostMult = 0.96 + boostBar * 0.64 - 0.045 * f * f;
+  }
+
+  const torqueKgfm = Math.max(1, (setup.maxTorque || eng.defaultTorque) * naNorm * boostMult);
+  const powerPS = computeHorsepowerPS(torqueKgfm, rpm);
+  return { torqueKgfm, powerPS, boostBar, naNorm };
+}
+
+/**
+ * Computes full steady-state WOT dyno sweep [1000 rpm .. revLimit] + exact peak torque & peak horsepower.
+ */
+export function computeEngineDynoCurve(setup, steps = 88) {
+  const eng = getEngineById(setup.engineTypeId);
+  const minRpm = 1000;
+  const maxRpm = Math.max(4000, Math.round(setup.revLimit || eng.defaultRevLimit));
+  const points = [];
+  let peakTorqueKgfm = 0;
+  let peakTorqueRpm = minRpm;
+  let peakPowerPS = 0;
+  let peakPowerRpm = minRpm;
+  let peakBoostBar = 0;
+
+  for (let i = 0; i <= steps; i++) {
+    const rpm = minRpm + ((maxRpm - minRpm) * i) / steps;
+    const out = computeEngineOutputAtRpm(setup, rpm);
+    points.push({ rpm, torqueKgfm: out.torqueKgfm, powerPS: out.powerPS, boostBar: out.boostBar });
+    if (out.torqueKgfm > peakTorqueKgfm) {
+      peakTorqueKgfm = out.torqueKgfm;
+      peakTorqueRpm = rpm;
+    }
+    if (out.powerPS > peakPowerPS) {
+      peakPowerPS = out.powerPS;
+      peakPowerRpm = rpm;
+    }
+    if (out.boostBar > peakBoostBar) {
+      peakBoostBar = out.boostBar;
+    }
+  }
+
+  return {
+    minRpm,
+    maxRpm,
+    points,
+    peakTorqueKgfm,
+    peakTorqueRpm: Math.round(peakTorqueRpm / 10) * 10,
+    peakPowerPS,
+    peakPowerRpm: Math.round(peakPowerRpm / 10) * 10,
+    peakBoostBar,
+  };
 }
 
 export function getCategoryById(catId) {
@@ -448,8 +825,12 @@ const CATEGORY_SETUP_PRESETS = {
     tireId: 'CS',
     downforceFront: 10,
     downforceRear: 15,
+    transmissionType: 'CVT',
     gearCount: 5,
-    finalDrive: 4.40,
+    finalDrive: 4.55,
+    aspiration: 'TB',
+    turboType: 'low',
+    boostBar: 0.70,
     frontFreqHz: 1.9,
     rearFreqHz: 1.9,
     frontCamberDeg: -1.2,
@@ -463,8 +844,12 @@ const CATEGORY_SETUP_PRESETS = {
     tireId: 'SH',
     downforceFront: 20,
     downforceRear: 30,
+    transmissionType: 'SCT',
     gearCount: 5,
-    finalDrive: 4.15,
+    finalDrive: 4.30,
+    aspiration: 'NA',
+    turboType: 'mid',
+    boostBar: 0,
     frontFreqHz: 2.1,
     rearFreqHz: 2.1,
     frontCamberDeg: -1.5,
@@ -478,8 +863,12 @@ const CATEGORY_SETUP_PRESETS = {
     tireId: 'SM',
     downforceFront: 30,
     downforceRear: 45,
+    transmissionType: 'SCT',
     gearCount: 6,
-    finalDrive: 3.85,
+    finalDrive: 4.00,
+    aspiration: 'NA',
+    turboType: 'mid',
+    boostBar: 0,
     frontFreqHz: 2.2,
     rearFreqHz: 2.2,
     frontCamberDeg: -1.6,
@@ -493,8 +882,13 @@ const CATEGORY_SETUP_PRESETS = {
     tireId: 'SH',
     downforceFront: 15,
     downforceRear: 25,
+    transmissionType: 'DCT',
+    shiftMode: 'AT',
     gearCount: 6,
-    finalDrive: 4.10,
+    finalDrive: 3.70,
+    aspiration: 'SC',
+    turboType: 'mid',
+    boostBar: 0.80,
     frontFreqHz: 1.8,
     rearFreqHz: 1.8,
     frontCamberDeg: -1.2,
@@ -508,8 +902,12 @@ const CATEGORY_SETUP_PRESETS = {
     tireId: 'SS',
     downforceFront: 45,
     downforceRear: 65,
+    transmissionType: 'SCT',
     gearCount: 6,
-    finalDrive: 3.95,
+    finalDrive: 3.90,
+    aspiration: 'TB',
+    turboType: 'mid',
+    boostBar: 1.05,
     frontFreqHz: 2.5,
     rearFreqHz: 2.5,
     frontCamberDeg: -2.0,
@@ -523,8 +921,12 @@ const CATEGORY_SETUP_PRESETS = {
     tireId: 'RS',
     downforceFront: 80,
     downforceRear: 110,
+    transmissionType: 'DCT',
     gearCount: 6,
-    finalDrive: 3.90,
+    finalDrive: 3.45,
+    aspiration: 'NA',
+    turboType: 'mid',
+    boostBar: 0,
     frontFreqHz: 2.7,
     rearFreqHz: 2.6,
     frontCamberDeg: -2.0,
@@ -538,8 +940,12 @@ const CATEGORY_SETUP_PRESETS = {
     tireId: 'RM',
     downforceFront: 210,
     downforceRear: 290,
+    transmissionType: 'DCT',
     gearCount: 6,
-    finalDrive: 3.70,
+    finalDrive: 3.25,
+    aspiration: 'NA',
+    turboType: 'mid',
+    boostBar: 0,
     frontFreqHz: 3.4,
     rearFreqHz: 3.3,
     frontCamberDeg: -2.8,
@@ -553,8 +959,12 @@ const CATEGORY_SETUP_PRESETS = {
     tireId: 'RS',
     downforceFront: 380,
     downforceRear: 520,
+    transmissionType: 'SCT',
     gearCount: 6,
-    finalDrive: 3.55,
+    finalDrive: 3.35,
+    aspiration: 'NA',
+    turboType: 'high',
+    boostBar: 0,
     frontFreqHz: 4.1,
     rearFreqHz: 4.0,
     frontCamberDeg: -3.0,
@@ -568,14 +978,41 @@ const CATEGORY_SETUP_PRESETS = {
     tireId: 'RS',
     downforceFront: 560,
     downforceRear: 780,
+    transmissionType: 'DCT',
     gearCount: 7,
-    finalDrive: 3.45,
+    finalDrive: 2.85,
+    aspiration: 'TB',
+    turboType: 'high',
+    boostBar: 1.40,
+    revLimit: 9600,
     frontFreqHz: 4.8,
     rearFreqHz: 4.7,
     frontCamberDeg: -3.2,
     rearCamberDeg: -2.2,
     frontToeDeg: -0.05,
     rearToeDeg: 0.20,
+  },
+  fancar: {
+    wheelId: 'aerodisc',
+    bodyColor: '#14388c',
+    tireId: 'RS',
+    downforceFront: 520,
+    downforceRear: 720,
+    transmissionType: 'DCT',
+    gearCount: 7,
+    finalDrive: 2.55,
+    aspiration: 'TB',
+    turboType: 'high',
+    boostBar: 2.00,
+    revLimit: 9600,
+    maxTorque: 84,
+    frontFreqHz: 5.2,
+    rearFreqHz: 5.1,
+    frontCamberDeg: -3.4,
+    rearCamberDeg: -2.4,
+    frontToeDeg: -0.05,
+    rearToeDeg: 0.20,
+    tcsLevel: 2,
   },
 };
 
@@ -584,6 +1021,20 @@ export function createDefaultCarSetup(categoryId = 'sports') {
   const preset = CATEGORY_SETUP_PRESETS[cat.id] || CATEGORY_SETUP_PRESETS.sports;
   const engine = getEngineById(cat.defaultEngine);
   const gearCount = preset.gearCount || 6;
+  const transmissionType = preset.transmissionType || 'SCT';
+  const shiftMode = transmissionType === 'CVT' ? 'AT' : (preset.shiftMode || 'MT');
+  const revLimit = preset.revLimit
+    ? Math.min(engine.maxRevLimit, Math.max(5000, preset.revLimit))
+    : engine.defaultRevLimit;
+  const maxTorque = preset.maxTorque
+    ? Math.min(engine.maxTorqueLimit, Math.max(engine.minTorqueLimit, preset.maxTorque))
+    : engine.defaultTorque;
+  const aspiration = preset.aspiration || 'NA';
+  const turboType = preset.turboType || 'mid';
+  const maxBoost = getMaxBoostBar(aspiration, turboType);
+  const boostBar = aspiration === 'NA'
+    ? 0
+    : Math.min(maxBoost, Math.max(0.2, preset.boostBar ?? getDefaultBoostBar(aspiration, turboType)));
 
   return {
     categoryId: cat.id,
@@ -595,7 +1046,8 @@ export function createDefaultCarSetup(categoryId = 'sports') {
     downforceRear: Math.min(preset.downforceRear, cat.maxDownforceSetting),
 
     drivetrain: cat.defaultDrivetrain,
-    shiftMode: 'MT', // 'AT' | 'MT'
+    transmissionType, // 'SCT' | 'DCT' | 'CVT'
+    shiftMode, // 'AT' | 'MT' (always 'AT' when CVT)
     tcsLevel: preset.tcsLevel ?? 2, // 0 (OFF) .. 5 (MAX)
     gearCount,
     gearRatios: createDefaultGearRatios(gearCount),
@@ -603,16 +1055,20 @@ export function createDefaultCarSetup(categoryId = 'sports') {
 
     engineLayout: cat.defaultLayout, // 'front' | 'middle' | 'rear'
     engineTypeId: engine.id,
-    revLimit: engine.defaultRevLimit,
-    maxTorque: engine.defaultTorque,
+    aspiration, // 'NA' | 'TB' | 'SC'
+    turboType, // 'low' | 'mid' | 'high'
+    boostBar,
+    revLimit,
+    maxTorque,
 
-    // Suspension: Natural Frequency (Hz) & Alignment (deg)
+    // Suspension: Natural Frequency (Hz), Alignment (deg) & Brake Power (%)
     frontFreqHz: preset.frontFreqHz,
     rearFreqHz: preset.rearFreqHz,
     frontCamberDeg: preset.frontCamberDeg,
     rearCamberDeg: preset.rearCamberDeg,
     frontToeDeg: preset.frontToeDeg, // negative = toe-out, positive = toe-in
     rearToeDeg: preset.rearToeDeg,
+    brakePowerPct: preset.brakePowerPct ?? 100, // 50% .. 200%
   };
 }
 
@@ -635,7 +1091,8 @@ export function sanitizeCarSetup(categoryId, rawSetup = null) {
   const wheel = WHEEL_DESIGNS.find((w) => w.id === merged.wheelId) || WHEEL_DESIGNS[0];
   const drivetrain = DRIVETRAINS.find((d) => d.id === merged.drivetrain)?.id || defaults.drivetrain;
   const engineLayout = ENGINE_LAYOUTS.find((l) => l.id === merged.engineLayout)?.id || defaults.engineLayout;
-  const shiftMode = merged.shiftMode === 'AT' ? 'AT' : 'MT';
+  const transmissionType = TRANSMISSION_TYPES.find((t) => t.id === merged.transmissionType)?.id || defaults.transmissionType;
+  const shiftMode = transmissionType === 'CVT' ? 'AT' : (merged.shiftMode === 'AT' ? 'AT' : 'MT');
 
   const gearCount = Math.round(clampNum(merged.gearCount, 4, 8, defaults.gearCount));
   const defaultRatios = createDefaultGearRatios(gearCount);
@@ -643,6 +1100,14 @@ export function sanitizeCarSetup(categoryId, rawSetup = null) {
   const gearRatios = defaultRatios.map((defVal, idx) =>
     clampNum(rawRatios[idx], 0.55, 4.80, defVal)
   );
+
+  const aspiration = ASPIRATION_TYPES.find((a) => a.id === merged.aspiration)?.id || defaults.aspiration;
+  const turboType = TURBO_TYPES.find((t) => t.id === merged.turboType)?.id || defaults.turboType;
+  const maxBoost = getMaxBoostBar(aspiration, turboType);
+  const defaultBoost = getDefaultBoostBar(aspiration, turboType);
+  const boostBar = aspiration === 'NA'
+    ? 0
+    : Math.round(clampNum(merged.boostBar, 0.2, maxBoost, defaultBoost) * 20) / 20;
 
   return {
     categoryId: cat.id,
@@ -654,6 +1119,7 @@ export function sanitizeCarSetup(categoryId, rawSetup = null) {
     downforceRear: clampNum(merged.downforceRear, 0, cat.maxDownforceSetting, defaults.downforceRear),
 
     drivetrain,
+    transmissionType,
     shiftMode,
     tcsLevel: Math.round(clampNum(merged.tcsLevel, 0, 5, defaults.tcsLevel)),
     gearCount,
@@ -662,6 +1128,9 @@ export function sanitizeCarSetup(categoryId, rawSetup = null) {
 
     engineLayout,
     engineTypeId: engine.id,
+    aspiration,
+    turboType,
+    boostBar,
     revLimit: clampNum(merged.revLimit, 5000, engine.maxRevLimit, engine.defaultRevLimit),
     maxTorque: clampNum(merged.maxTorque, engine.minTorqueLimit, engine.maxTorqueLimit, engine.defaultTorque),
 
@@ -671,5 +1140,6 @@ export function sanitizeCarSetup(categoryId, rawSetup = null) {
     rearCamberDeg: clampNum(merged.rearCamberDeg, -6.0, 1.0, defaults.rearCamberDeg),
     frontToeDeg: clampNum(merged.frontToeDeg, -1.0, 1.0, defaults.frontToeDeg),
     rearToeDeg: clampNum(merged.rearToeDeg, -1.0, 1.0, defaults.rearToeDeg),
+    brakePowerPct: Math.round(clampNum(merged.brakePowerPct, 50, 200, defaults.brakePowerPct)),
   };
 }

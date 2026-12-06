@@ -32,13 +32,13 @@
       <div class="title-brand">
         <span class="brand-tag">REAL DRIVING PHYSICS SIMULATOR</span>
         <h1 class="brand-logo">UNIVERSAL RACING <span class="accent">2</span></h1>
-        <p class="brand-sub">9 Categories · 14 Circuits (16 Layouts) · 14 Engine Architectures · Full Suspension &amp; Tire Telemetry</p>
+        <p class="brand-sub">10 Categories · 24 Circuits (27 Layouts) · 14 Engine Architectures · Full Suspension &amp; Tire Telemetry</p>
       </div>
 
       <nav class="title-menu">
         <button id="btn-title-start" class="gt-btn gt-btn-primary">
           <span class="btn-label">コース選択 / DRIVE</span>
-          <span class="btn-desc">14会場・16レイアウト＆天候コンディションを選択</span>
+          <span class="btn-desc">24会場・27レイアウト＆天候コンディションを選択</span>
         </button>
         <button id="btn-title-garage" class="gt-btn">
           <span class="btn-label">ガレージ / GARAGE</span>
@@ -78,11 +78,11 @@
       </header>
 
       <div class="circuit-layout">
-        <!-- Left: 14 circuits list -->
+        <!-- Left: 24 circuits list -->
         <div class="circuit-list-panel">
           <div class="panel-header-row">
-            <span>収録サーキット（14会場 / 16レイアウト）</span>
-            <span id="circuit-count-badge" class="count-badge">16 LAYOUTS</span>
+            <span>収録サーキット（24会場 / 27レイアウト）</span>
+            <span id="circuit-count-badge" class="count-badge">27 LAYOUTS</span>
           </div>
           <div id="circuit-grid" class="circuit-grid"></div>
         </div>
@@ -139,6 +139,32 @@
             </div>
           </div>
         </aside>
+
+        <!-- Right: Lap Time Rankings (Overall Top 10 & Per-Category Top 10) -->
+        <aside class="circuit-ranking-panel">
+          <div class="ranking-card">
+            <div class="ranking-card-header">
+              <div>
+                <span class="field-label" style="margin-bottom:2px;">OVERALL LEADERBOARD</span>
+                <h3 class="ranking-title">総合トップ10</h3>
+              </div>
+              <span id="ranking-overall-count" class="count-badge">0 / 10</span>
+            </div>
+            <div id="ranking-overall-list" class="ranking-list"></div>
+          </div>
+
+          <div class="ranking-card">
+            <div class="ranking-card-header">
+              <div>
+                <span class="field-label" style="margin-bottom:2px;">CLASS LEADERBOARD</span>
+                <h3 id="ranking-category-title" class="ranking-title">車種別トップ10</h3>
+              </div>
+              <span id="ranking-category-count" class="count-badge">0 / 10</span>
+            </div>
+            <div id="ranking-category-tabs" class="ranking-cat-tabs"></div>
+            <div id="ranking-category-list" class="ranking-list"></div>
+          </div>
+        </aside>
       </div>
     </div>
   </section>
@@ -173,6 +199,7 @@
       <div class="gt-top-right">
         <div class="gt-hint-bar">
           <button id="btn-hud-mute" class="gt-audio-btn" title="サウンド ON/OFF">🔊 SOUND</button>
+          <span class="gt-key-hint"><kbd id="hint-key-respawn">R</kbd> RESPAWN</span>
           <span class="gt-key-hint"><kbd id="hint-key-tcs">T</kbd> TCS</span>
           <span class="gt-key-hint"><kbd id="hint-key-garage">G</kbd> GARAGE</span>
           <span class="gt-key-hint"><kbd id="hint-key-pause">BS</kbd> PAUSE</span>
@@ -245,8 +272,13 @@
       </div>
     </div>
 
-    <!-- Bottom Center: Gran Turismo Style Instrument Cluster -->
+    <!-- Bottom Center: Gran Turismo Style Instrument Cluster (+ Turbo Boost Gauge when TB equipped) -->
     <div class="gt-hud-bottom-center">
+      <!-- Turbo Boost Pressure Gauge (shown only when Turbocharger is equipped) -->
+      <div id="hud-boost-panel" class="gt-boost-panel hidden">
+        <canvas id="gt-boost-canvas" width="124" height="124"></canvas>
+      </div>
+
       <div class="gt-cluster">
         <!-- Shift Light Strip -->
         <div id="hud-shift-lights" class="gt-shift-lights">
@@ -399,7 +431,7 @@
         <button class="garage-tab" data-tab="tires">タイヤ・空力</button>
         <button class="garage-tab" data-tab="drivetrain">駆動系・ギア</button>
         <button class="garage-tab" data-tab="engine">エンジン</button>
-        <button class="garage-tab" data-tab="suspension">サスペンション</button>
+        <button class="garage-tab" data-tab="suspension">足回り・ブレーキ</button>
       </div>
 
       <div class="garage-body" id="garage-body">

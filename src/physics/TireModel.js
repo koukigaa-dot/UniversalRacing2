@@ -117,7 +117,7 @@ export class TireModel {
       st.slipAngle = 0;
       st.gripUtilization = 0;
       this._updateTemperature(st, 0, Math.abs(vzLocal), weather, dt, 1.0);
-      return { fx: 0, fy: 0, lonTorqueStiffness: 0 };
+      return { fx: 0, fy: 0, lonTorqueStiffness: 0, lonForceStiffness: 0, latForceStiffness: 0 };
     }
 
     // 1. Effective compound & weather μ
@@ -139,13 +139,13 @@ export class TireModel {
 
     const baseMaxForce = st.loadN * compoundMu * surfaceMu * tempMult * wearMult * loadSensitivity;
 
-    // 3. Slip Ratio (longitudinal) & Slip Angle (lateral) with low-speed regularization
+    // 3. Slip Ratio (longitudinal) & Slip Angle (lateral) with low-speed relaxation regularization
     const vWheelSurface = wheelOmega * wheelRadius;
     const speedMag = Math.hypot(vzLocal, vxLocal);
-    const vDenomLon = Math.max(1.8, Math.abs(vzLocal));
+    const vDenomLon = Math.max(3.0, Math.abs(vzLocal));
     const slipRatio = Math.max(-1.5, Math.min(1.5, (vWheelSurface - vzLocal) / vDenomLon));
 
-    const vDenomLat = Math.max(1.5, Math.abs(vzLocal));
+    const vDenomLat = Math.max(2.0, Math.abs(vzLocal));
     const slipAngle = Math.atan2(-vxLocal, vDenomLat); // positive when steering generates +X lateral restoring force
 
     st.slipRatio = slipRatio;
@@ -213,11 +213,15 @@ export class TireModel {
       fzDesired *= circleScale;
     }
 
-    // Positive linearized longitudinal torque stiffness d(fLon * R) / d(omega) for unconditionally stable semi-implicit wheel spin integration
+    // Positive linearized stiffnesses for unconditionally stable semi-implicit wheel & chassis integration
     const bSlip = B_lon * slipRatio;
     const dNormLonDSlip = (B_lon * C_lon) / (1 + bSlip * bSlip);
-    const lonTorqueStiffness =
-      maxLonForce * circleScale * dNormLonDSlip * (wheelRadius / vDenomLon) * wheelRadius;
+    const lonForceStiffness = (maxLonForce * circleScale * dNormLonDSlip) / vDenomLon;
+    const lonTorqueStiffness = lonForceStiffness * wheelRadius * wheelRadius;
+
+    const bAlpha = B_lat * slipAngle;
+    const dNormLatDAlpha = (B_lat * C_lat) / (1 + bAlpha * bAlpha);
+    const latForceStiffness = (maxLatForce * circleScale * dNormLatDAlpha) / vDenomLat;
 
     st.fx = fxDesired;
     st.fy = fzDesired; // stored as longitudinal force in wheel frame
@@ -237,7 +241,7 @@ export class TireModel {
       dt;
     st.wear = Math.max(0, st.wear - wearDelta);
 
-    return { fx: fxDesired, fy: fzDesired, lonTorqueStiffness };
+    return { fx: fxDesired, fy: fzDesired, lonTorqueStiffness, lonForceStiffness, latForceStiffness };
   }
 
   _updateTemperature(st, slipPowerW, speedMs, weather, dt) {

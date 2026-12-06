@@ -410,6 +410,35 @@
   left: 50%;
   bottom: 16px;
   transform: translateX(-50%);
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+/* Turbo Boost Pressure Gauge (GT Circular Dial) */
+.gt-boost-panel {
+  width: 134px;
+  height: 134px;
+  padding: 5px;
+  background: radial-gradient(circle at 50% 48%, rgba(16, 24, 38, 0.88) 0%, rgba(7, 10, 17, 0.92) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-bottom: 2px solid rgba(56, 214, 255, 0.55);
+  border-radius: 50%;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.gt-boost-panel.hidden {
+  display: none;
+}
+
+#gt-boost-canvas {
+  display: block;
+  width: 124px;
+  height: 124px;
 }
 
 .gt-cluster {
@@ -581,9 +610,10 @@
 }
 
 .gt-shift-mode-tag {
-  font-size: 0.66rem;
+  font-size: 0.64rem;
   font-weight: 700;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
   color: var(--gt-amber);
 }
 

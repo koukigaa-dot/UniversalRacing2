@@ -11,6 +11,8 @@ export class TrackCollider {
     this.pitSide = trackData.pitLane.pitSide;
     this.pitWidth = trackData.pitLane.pitWidth || 6.5;
     this.N = this.samples.length;
+    this.spawnFrac = typeof trackData.spawnFrac === 'number' ? trackData.spawnFrac : 0.90;
+    this.spawnIdx = Math.floor(this.spawnFrac * this.N) % this.N;
 
     // Fast lookup from main track segment index -> pit lane sample (covers pit entry through pit exit)
     this.pitByMainIdx = new Map();
@@ -21,24 +23,28 @@ export class TrackCollider {
     this.resetProgress();
   }
 
-  resetProgress() {
-    this.lastFrac = 0;
+  resetProgress(preserveBestLap = false) {
+    this.lastFrac = this.samples[this.spawnIdx]?.frac ?? this.spawnFrac;
+    this.awaitingStartLine = this.spawnIdx !== 0;
     this.passedSectors = new Set();
-    this.lapCount = 1;
+    if (!preserveBestLap) {
+      this.lapCount = 1;
+      this.bestLapTime = null;
+      this.lastCompletedLap = null;
+    }
     this.currentLapTime = 0;
-    this.bestLapTime = null;
-    this.lastCompletedLap = null;
     this.pitServiceCooldown = 0;
   }
 
   getSpawnTransform() {
-    const s0 = this.samples[0];
-    const s1 = this.samples[1];
+    const idx = this.spawnIdx;
+    const s0 = this.samples[idx];
+    const s1 = this.samples[(idx + 1) % this.N];
     const heading = Math.atan2(s1.x - s0.x, s1.z - s0.z);
     return {
       pos: { x: s0.x, y: s0.y, z: s0.z },
       heading,
-      trackHint: { segIdx: 0, layer: s0.layer },
+      trackHint: { segIdx: idx, layer: s0.layer },
     };
   }
 
@@ -167,6 +173,11 @@ export class TrackCollider {
     const latOffset = (x - cx) * ulx + (z - cz) * ulz;
     const halfWidth = sCur.width * 0.5;
     const absLat = Math.abs(latOffset);
+    const bankRad = (sA.bankRad || 0) + ((sB.bankRad || 0) - (sA.bankRad || 0)) * t;
+    const tanBank = Math.tan(bankRad);
+    // Banked road surface height: bankRad > 0 raises Right (-X) and lowers Left (+X)
+    const clampedLat = Math.max(-(halfWidth + 1.8), Math.min(halfWidth + 1.8, latOffset));
+    const bankedY = cy - clampedLat * tanBank;
 
     // Step 4: Continuous Pit Lane projection & zone lookup (zero gaps or flickering!)
     const pitRef = this.pitByMainIdx.get(bestIdx) || null;
@@ -186,7 +197,7 @@ export class TrackCollider {
     let surfaceType = 'asphalt';
     let surfaceMuScale = 1.0;
     let extraRollingDrag = 0;
-    let surfaceHeightY = cy;
+    let surfaceHeightY = bankedY;
 
     if (inPitLane) {
       surfaceType = inPitBox ? 'pitbox' : 'pit';
@@ -198,16 +209,23 @@ export class TrackCollider {
     } else if (absLat <= halfWidth + 1.2) {
       surfaceType = 'curb';
       surfaceMuScale = 0.93;
-      surfaceHeightY = cy + 0.035;
+      surfaceHeightY = bankedY + 0.035;
     } else {
       surfaceType = 'grass';
       surfaceMuScale = 0.62;
       extraRollingDrag = 240;
     }
 
-    // Step 6: Guardrail, Bridge Parapet, Outer Pit Garage Wall & Separated Pit Divider Wall Containment
+    // Step 6: Guardrail, Bridge Parapet, Banked Oval SAFER Wall, Outer Pit Garage Wall & Separated Pit Divider Wall Containment
     let leftBarrier = sCur.isBridge ? halfWidth + 1.35 : halfWidth + 10.5;
     let rightBarrier = sCur.isBridge ? halfWidth + 1.35 : halfWidth + 10.5;
+
+    // On steep banked oval turns, place the outer barrier flush with the visual SAFER barrier at top of banking
+    if (!sCur.isBridge && bankRad > 0.14) {
+      rightBarrier = halfWidth + 1.55;
+    } else if (!sCur.isBridge && bankRad < -0.14) {
+      leftBarrier = halfWidth + 1.55;
+    }
 
     // Expand outer guardrail cleanly around the entire pit lane + apron on `pitSide`!
     if (pitRef && !sCur.isBridge) {
@@ -261,9 +279,12 @@ export class TrackCollider {
     return {
       y: surfaceHeightY,
       trackSlopeRad,
+      bankRad: inPitLane ? 0 : bankRad,
       tangentX: tx,
       tangentY: ty,
       tangentZ: tz,
+      leftX: ulx,
+      leftZ: ulz,
       surfaceType,
       surfaceMuScale,
       extraRollingDrag,
@@ -281,15 +302,33 @@ export class TrackCollider {
    * Advances sector checkpoints & lap timer.
    */
   updateLapProgress(dt, frac) {
-    this.currentLapTime += dt;
     if (this.pitServiceCooldown > 0) this.pitServiceCooldown = Math.max(0, this.pitServiceCooldown - dt);
+
+    let lapCompleted = false;
+    let completedTime = null;
+
+    if (this.awaitingStartLine) {
+      // Spawning before the final corner: begin timed Lap 1 cleanly upon first crossing the control line
+      if (this.lastFrac > 0.70 && frac < 0.20) {
+        this.awaitingStartLine = false;
+        this.currentLapTime = 0;
+        this.passedSectors.clear();
+      }
+      this.lastFrac = frac;
+      return {
+        lapCompleted: false,
+        completedTime: null,
+        lapCount: this.lapCount,
+        currentLapTime: 0,
+        bestLap: this.bestLapTime,
+      };
+    }
+
+    this.currentLapTime += dt;
 
     if (frac >= 0.22 && frac <= 0.35) this.passedSectors.add(1);
     if (frac >= 0.48 && frac <= 0.62) this.passedSectors.add(2);
     if (frac >= 0.74 && frac <= 0.88) this.passedSectors.add(3);
-
-    let lapCompleted = false;
-    let completedTime = null;
 
     if (this.lastFrac > 0.85 && frac < 0.15 && this.passedSectors.size >= 3) {
       completedTime = this.currentLapTime;

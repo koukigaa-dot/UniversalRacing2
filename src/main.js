@@ -1,6 +1,7 @@
 import { SoundEngine } from './audio/SoundEngine.js';
 import { buildTrackSamples } from './circuits/CircuitData.js';
 import { TrackCollider } from './circuits/TrackCollider.js';
+import { SUPERCHARGER_SPEC, computeTargetBoostBar, getTurboById } from './config/defaults.js';
 import { TCS_LEVELS } from './config/defaults.js';
 import { InputManager } from './core/InputManager.js';
 import { SceneManager } from './core/SceneManager.js';
@@ -46,6 +47,8 @@ class GameApp {
   _bindAudioUnlock() {
     const unlockOnce = () => {
       this.sound.unlock();
+      this.sound.setVehicleCategory(this.state.carSetup.categoryId);
+      this.sound.setAspiration(this.state.carSetup.aspiration, this.state.carSetup.turboType, this.state.carSetup.boostBar);
       this.sound.setEngineType(this.state.carSetup.engineTypeId);
     };
     window.addEventListener('pointerdown', unlockOnce, { passive: true });
@@ -62,8 +65,11 @@ class GameApp {
     }
   }
 
-  startGarageRevPreview(engineTypeId, revLimit) {
+  startGarageRevPreview(engineTypeId, revLimit, setupSnap = null) {
+    const s = setupSnap || this.state.carSetup;
     this.sound.unlock();
+    this.sound.setVehicleCategory(s.categoryId);
+    this.sound.setAspiration(s.aspiration, s.turboType, s.boostBar);
     this.sound.setEngineType(engineTypeId);
     this.sound.setActive(true);
     this.revPreviewState = {
@@ -71,6 +77,11 @@ class GameApp {
       duration: 2.6,
       revLimit,
       engineTypeId,
+      aspiration: s.aspiration || 'NA',
+      turboType: s.turboType || 'mid',
+      maxBoostBar: s.boostBar || 0,
+      liveBoostBar: 0,
+      setup: { ...s, engineTypeId, revLimit },
     };
   }
 
@@ -92,6 +103,10 @@ class GameApp {
 
     const spawn = this.trackCollider.getSpawnTransform();
     this.trackCollider.resetProgress();
+    const savedBest = this.state.getBestLapForLayout(layout.id, this.state.carSetup.categoryId);
+    if (savedBest) {
+      this.trackCollider.bestLapTime = savedBest.timeSec;
+    }
     this.vehicle.reset(spawn.pos, spawn.heading, spawn.trackHint);
     this.sceneManager.snapCameraToTarget(this.vehicle.root);
     this.lastGear = 1;
@@ -102,12 +117,20 @@ class GameApp {
   _bindStateHooks() {
     this.state.on('setupChanged', (setup) => {
       this.vehicle.applySetup(setup);
+      this.sound.setVehicleCategory(setup.categoryId);
+      this.sound.setAspiration(setup.aspiration, setup.turboType, setup.boostBar);
       this.sound.setEngineType(setup.engineTypeId);
+      if (this.trackCollider && this.activeLayoutId) {
+        const savedBest = this.state.getBestLapForLayout(this.activeLayoutId, setup.categoryId);
+        this.trackCollider.bestLapTime = savedBest ? savedBest.timeSec : null;
+      }
     });
 
     this.state.on('stateChanged', (snap) => {
       if (snap.screen === 'driving' && !snap.paused) {
         this.revPreviewState = null;
+        this.sound.setVehicleCategory(this.state.carSetup.categoryId);
+        this.sound.setAspiration(this.state.carSetup.aspiration, this.state.carSetup.turboType, this.state.carSetup.boostBar);
         this.sound.setEngineType(this.state.carSetup.engineTypeId);
         this.sound.setActive(true);
       } else if (!this.revPreviewState) {
@@ -169,12 +192,20 @@ class GameApp {
       const spec = TCS_LEVELS[next] || TCS_LEVELS[0];
       this.ui.showToast(`TCS: ${spec.label} (${spec.short})`);
     });
+
+    // Instant respawn to pre-final-corner spawn point (Default: R)
+    this.input.onAction('respawn', () => {
+      if (this.state.screen !== 'driving' || this.state.isPaused()) return;
+      this.respawnVehicle();
+    });
   }
 
   startDrivingSession() {
     this.sound.unlock();
     const session = this.state.getSessionConfig();
     this.vehicle.applySetup(this.state.carSetup);
+    this.sound.setVehicleCategory(this.state.carSetup.categoryId);
+    this.sound.setAspiration(this.state.carSetup.aspiration, this.state.carSetup.turboType, this.state.carSetup.boostBar);
     this.sound.setEngineType(this.state.carSetup.engineTypeId);
     this._loadSessionCircuit(session);
 
@@ -187,6 +218,18 @@ class GameApp {
     );
     const layoutTag = session.circuit.layouts.length > 1 ? ` [${session.layout.name}]` : '';
     this.ui.showToast(`${session.circuit.name}${layoutTag} (${session.weather.name}) 走行開始`);
+  }
+
+  respawnVehicle() {
+    if (!this.trackCollider) return;
+    const spawn = this.trackCollider.getSpawnTransform();
+    this.trackCollider.resetProgress(true);
+    this.vehicle.reset(spawn.pos, spawn.heading, spawn.trackHint);
+    this.sceneManager.snapCameraToTarget(this.vehicle.root);
+    this.lastGear = 1;
+    this.lowFuelWarned = false;
+    this.emptyFuelWarned = false;
+    this.ui.showToast('最終コーナー手前へリスポーンしました');
   }
 
   restartDrivingSession() {
@@ -252,8 +295,28 @@ class GameApp {
       throttle = 0.0;
     }
 
+    // Simulate realistic boost spool during garage rev test (so TB spool+BOV & SC whine play accurately!)
+    if (st.aspiration === 'NA') {
+      st.liveBoostBar = 0;
+    } else {
+      const targetB = computeTargetBoostBar(st.setup, rpm) * (throttle > 0.05 ? Math.pow(throttle, 0.72) : 0);
+      const spec = st.aspiration === 'TB' ? getTurboById(st.turboType) : SUPERCHARGER_SPEC;
+      const rate = targetB >= st.liveBoostBar ? spec.spoolUpRate : spec.spoolDownRate;
+      st.liveBoostBar += (targetB - st.liveBoostBar) * Math.min(1, dt * rate);
+    }
+
     this.sound.update(
-      { rpm, revLimit: st.revLimit, throttle, speedKmh: 0, maxSlipUtil: 0 },
+      {
+        rpm,
+        revLimit: st.revLimit,
+        throttle,
+        speedKmh: 0,
+        maxSlipUtil: 0,
+        aspiration: st.aspiration,
+        turboType: st.turboType,
+        boostBar: st.liveBoostBar,
+        maxBoostBar: st.maxBoostBar,
+      },
       { wetness: 0 },
       dt
     );
@@ -285,7 +348,26 @@ class GameApp {
         telemetry.lapCount = lapInfo.lapCount;
 
         if (lapInfo.lapCompleted && lapInfo.completedTime !== null) {
-          this.ui.showToast(`LAP ${lapInfo.lapCount - 1} 完了: ${this._formatTimeShort(lapInfo.completedTime)}`);
+          const session = this.state.getSessionConfig();
+          const rankInfo = this.state.recordLapTime({
+            layoutId: session.layout.id,
+            timeSec: lapInfo.completedTime,
+            setup: this.state.carSetup,
+            weatherId: session.weather.id,
+          });
+          const timeStr = this._formatTimeShort(lapInfo.completedTime);
+          const lapNum = lapInfo.lapCount - 1;
+          if (rankInfo.isOverallBest) {
+            this.ui.showToast(`NEW OVERALL BEST! LAP ${lapNum}: ${timeStr}`);
+          } else if (rankInfo.isCategoryBest) {
+            this.ui.showToast(`NEW CLASS BEST! LAP ${lapNum}: ${timeStr} (総合 #${rankInfo.overallRank ?? '-'})`);
+          } else if (rankInfo.overallRank || rankInfo.categoryRank) {
+            this.ui.showToast(
+              `LAP ${lapNum} 完了: ${timeStr} (総合 #${rankInfo.overallRank ?? '-'} / 車種 #${rankInfo.categoryRank ?? '-'})`
+            );
+          } else {
+            this.ui.showToast(`LAP ${lapNum} 完了: ${timeStr}`);
+          }
         }
 
         // Pit box service: slowing inside pit box swaps to fresh tires and refuels automatically

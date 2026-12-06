@@ -1,5 +1,28 @@
 import { buildTrackSamples } from '../circuits/CircuitData.js';
-import { CIRCUITS, WEATHER_PRESETS } from '../config/defaults.js';
+import {
+  CIRCUITS,
+  VEHICLE_CATEGORIES,
+  WEATHER_PRESETS,
+  getCategoryById,
+  getWeatherById,
+} from '../config/defaults.js';
+
+function formatLapTime(sec) {
+  const m = Math.floor(sec / 60);
+  const s = (sec % 60).toFixed(3).padStart(6, '0');
+  return `${m}:${s}`;
+}
+
+function formatRecordedDateTime(isoStr) {
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return '--/-- --:--';
+  const y = d.getFullYear();
+  const mo = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${y}/${mo}/${day} ${hh}:${mm}`;
+}
 
 export class CircuitSelect {
   constructor(stateManager, callbacks) {
@@ -22,9 +45,24 @@ export class CircuitSelect {
     this.elSurfaceMu = document.getElementById('detail-surface-mu');
     this.previewCanvas = document.getElementById('circuit-preview-canvas');
 
+    this.elOverallCount = document.getElementById('ranking-overall-count');
+    this.elOverallList = document.getElementById('ranking-overall-list');
+    this.elCategoryTitle = document.getElementById('ranking-category-title');
+    this.elCategoryCount = document.getElementById('ranking-category-count');
+    this.elCategoryTabs = document.getElementById('ranking-category-tabs');
+    this.elCategoryList = document.getElementById('ranking-category-list');
+
+    this.selectedRankingCategoryId = this.state.carSetup.categoryId;
+
     document.getElementById('btn-circuit-back').addEventListener('click', () => this.callbacks.onBack());
     document.getElementById('btn-circuit-garage').addEventListener('click', () => this.callbacks.onOpenGarage());
     document.getElementById('btn-circuit-launch').addEventListener('click', () => this.callbacks.onLaunch());
+
+    this.state.on('setupChanged', (setup) => {
+      this.selectedRankingCategoryId = setup.categoryId;
+      this.syncDetails();
+    });
+    this.state.on('recordsChanged', () => this.syncDetails());
 
     this._renderCircuitList();
     this._renderWeatherButtons();
@@ -44,7 +82,10 @@ export class CircuitSelect {
           <span>${layoutBadge}</span>
         </div>
         <div class="circuit-card-name">${circuit.name}</div>
-        <div class="circuit-card-meta">${circuit.feature}</div>
+        <div class="circuit-card-meta">
+          <span>${circuit.feature}</span>
+          <span class="circuit-card-best" data-best-for="${circuit.id}"></span>
+        </div>
       `;
       btn.addEventListener('click', () => {
         this.state.selectCircuit(circuit.id);
@@ -111,6 +152,81 @@ export class CircuitSelect {
     }
 
     this._drawPreviewSilhouette(circuit.id, layout.id);
+    this._syncCardBestBadges();
+    this._renderRankings(layout.id);
+  }
+
+  _syncCardBestBadges() {
+    for (const circuit of CIRCUITS) {
+      const el = this.gridEl.querySelector(`[data-best-for="${circuit.id}"]`);
+      if (!el) continue;
+      let best = null;
+      for (const l of circuit.layouts) {
+        const b = this.state.getBestLapForLayout(l.id);
+        if (b && (!best || b.timeSec < best.timeSec)) best = b;
+      }
+      el.textContent = best ? `★ ${formatLapTime(best.timeSec)}` : '';
+    }
+  }
+
+  _renderRankings(layoutId) {
+    if (!this.elOverallList || !this.elCategoryList) return;
+
+    // 1. Overall Top 10
+    const overall = this.state.getOverallRanking(layoutId);
+    this.elOverallCount.textContent = `${overall.length} / 10`;
+    this.elOverallList.innerHTML = this._buildRankingRowsHtml(overall, true);
+
+    // 2. Per-Category Top 10 selector tabs
+    const activeCatId = getCategoryById(this.selectedRankingCategoryId).id;
+    this.elCategoryTabs.innerHTML = VEHICLE_CATEGORIES.map((cat) => {
+      const count = this.state.getCategoryRanking(layoutId, cat.id).length;
+      const isActive = cat.id === activeCatId;
+      return `
+        <button class="ranking-cat-btn ${isActive ? 'active' : ''}" data-rank-cat="${cat.id}">
+          <span>${cat.name}</span>
+          ${count > 0 ? `<span class="cat-rec-count">${count}</span>` : ''}
+        </button>`;
+    }).join('');
+
+    this.elCategoryTabs.querySelectorAll('[data-rank-cat]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.selectedRankingCategoryId = btn.dataset.rankCat;
+        this._renderRankings(layoutId);
+      });
+    });
+
+    const catSpec = getCategoryById(activeCatId);
+    const catList = this.state.getCategoryRanking(layoutId, activeCatId);
+    this.elCategoryTitle.textContent = `車種別トップ10 · ${catSpec.name}`;
+    this.elCategoryCount.textContent = `${catList.length} / 10`;
+    this.elCategoryList.innerHTML = this._buildRankingRowsHtml(catList, false);
+  }
+
+  _buildRankingRowsHtml(entries, showCategory) {
+    if (!entries || entries.length === 0) {
+      return '<div class="ranking-empty">まだ記録がありません — コースを1周完走すると自動保存されます</div>';
+    }
+    return entries
+      .map((entry, idx) => {
+        const rank = idx + 1;
+        const rankClass = rank <= 3 ? `rank-${rank}` : '';
+        const cat = getCategoryById(entry.categoryId);
+        const weather = getWeatherById(entry.weatherId);
+        const specParts = showCategory
+          ? [cat.name, entry.engineTypeId, entry.tireId, weather.icon]
+          : [entry.engineTypeId, entry.drivetrain, entry.tireId, weather.icon];
+        return `
+          <div class="ranking-row ${rank === 1 ? 'rank-top1' : ''}">
+            <span class="ranking-rank ${rankClass}">${rank}</span>
+            <div class="ranking-main">
+              <span class="ranking-time">${formatLapTime(entry.timeSec)}</span>
+              <span class="ranking-spec">${specParts.join(' · ')}</span>
+            </div>
+            <span class="ranking-date">${formatRecordedDateTime(entry.recordedAt)}</span>
+          </div>`;
+      })
+      .join('');
   }
 
   _drawPreviewSilhouette(circuitId, layoutId) {
