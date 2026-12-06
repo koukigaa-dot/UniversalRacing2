@@ -75,8 +75,16 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
   padding-top: 16px;
   border-top: 1px solid var(--border-subtle);
+}
+
+.title-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 .active-car-pill {
@@ -961,9 +969,179 @@
   color: var(--text-secondary);
 }
 
-/* Key Config */
+/* Controls Modal (Keyboard / Controller / Mobile & Gyro) */
 .keyconfig-card {
-  max-width: 620px;
+  max-width: 720px;
+}
+
+.ctrl-status-bar {
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border-subtle);
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.ctrl-status-bar.connected {
+  background: rgba(34, 197, 94, 0.16);
+  border-color: rgba(74, 222, 128, 0.5);
+  color: #bbf7d0;
+}
+
+.ctrl-inline-card {
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+}
+
+/* ==================== REPLAY LIBRARY & SAVE CONFIRM MODALS ==================== */
+.replay-list-card {
+  max-width: 780px;
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.replay-library-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 4px;
+}
+
+.replay-empty {
+  padding: 28px 18px;
+  text-align: center;
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+  line-height: 1.6;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px dashed var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.replay-item-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--gt-cyan);
+  border-radius: var(--radius-sm);
+}
+
+.replay-item-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.replay-item-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.96rem;
+}
+
+.replay-weather-tag {
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.replay-item-sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.replay-item-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.replay-meta-pill {
+  font-family: var(--font-display);
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 1px 8px;
+  border-radius: 3px;
+}
+
+.replay-meta-pill.best {
+  background: rgba(255, 170, 43, 0.2);
+  border: 1px solid rgba(255, 170, 43, 0.55);
+  color: #ffd166;
+}
+
+.replay-meta-pill.tuning {
+  background: rgba(56, 214, 255, 0.16);
+  border: 1px solid rgba(56, 214, 255, 0.45);
+  color: #7ee8ff;
+}
+
+.replay-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.replay-save-card {
+  max-width: 520px;
+}
+
+.replay-save-summary {
+  margin: 12px 0 16px;
+  padding: 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.replay-save-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 14px;
+}
+
+.replay-save-grid div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.replay-save-grid span {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
+.replay-save-grid strong {
+  font-size: 0.86rem;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.replay-save-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .keyconfig-note {
@@ -1031,4 +1209,335 @@
 @keyframes pulse-border {
   from { box-shadow: 0 0 0 rgba(230, 25, 46, 0.2); }
   to { box-shadow: 0 0 14px rgba(230, 25, 46, 0.75); }
+}
+
+/* ==================== MOBILE LANDSCAPE OPTIMIZED MENUS & MODALS ==================== */
+@media (max-height: 540px) and (orientation: landscape), (max-width: 960px) and (pointer: coarse) {
+  /* Title Screen: Compact 2-Column Landscape Layout (zero scroll!) */
+  #screen-title {
+    padding: max(12px, env(safe-area-inset-top)) max(22px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(22px, env(safe-area-inset-left));
+  }
+
+  .title-content {
+    max-width: 100%;
+    display: grid;
+    grid-template-columns: 1.05fr 1fr;
+    grid-template-rows: 1fr auto;
+    align-items: center;
+    gap: 10px 24px;
+  }
+
+  .title-brand {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .title-menu {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    gap: 8px;
+  }
+
+  .title-footer {
+    grid-column: 1;
+    grid-row: 2;
+    padding-top: 10px;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .brand-tag {
+    font-size: 0.7rem;
+    margin-bottom: 4px;
+  }
+
+  .brand-logo {
+    font-size: clamp(1.75rem, 4.4vw, 2.45rem);
+  }
+
+  .brand-sub {
+    margin-top: 6px;
+    font-size: 0.74rem;
+    line-height: 1.35;
+  }
+
+  .version-pill {
+    display: none;
+  }
+
+  .title-menu .gt-btn {
+    padding: 10px 14px;
+  }
+
+  .title-menu .gt-btn .btn-label {
+    font-size: 0.98rem;
+  }
+
+  .title-menu .gt-btn .btn-desc {
+    font-size: 0.7rem;
+  }
+
+  /* Circuit Select: Compact Landscape 3-Pane with Safe-Area Insets */
+  .menu-shell {
+    padding: max(8px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+    gap: 8px;
+  }
+
+  .menu-header {
+    padding-bottom: 8px;
+  }
+
+  .menu-header-left {
+    gap: 10px;
+  }
+
+  .menu-eyebrow {
+    font-size: 0.64rem;
+  }
+
+  .menu-title {
+    font-size: 1rem;
+  }
+
+  .menu-header-right {
+    gap: 6px;
+  }
+
+  .menu-header .gt-btn-sm,
+  .menu-header .gt-icon-btn {
+    padding: 6px 10px;
+    font-size: 0.78rem;
+  }
+
+  .circuit-layout {
+    grid-template-columns: 1.05fr 1fr 0.95fr;
+    gap: 8px;
+  }
+
+  .circuit-list-panel,
+  .circuit-preview-card,
+  .weather-config-card,
+  .ranking-card {
+    padding: 8px 10px;
+  }
+
+  .circuit-grid {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+
+  .circuit-card {
+    padding: 8px 10px;
+    gap: 2px;
+  }
+
+  .circuit-card-name {
+    font-size: 0.84rem;
+  }
+
+  .circuit-map-preview {
+    height: 78px;
+  }
+
+  #circuit-preview-canvas {
+    max-height: 74px;
+  }
+
+  .detail-title {
+    font-size: 0.98rem;
+  }
+
+  .detail-subtitle,
+  .circuit-description {
+    font-size: 0.7rem;
+  }
+
+  .circuit-stats-grid {
+    gap: 4px;
+  }
+
+  .stat-box {
+    padding: 4px 6px;
+  }
+
+  .stat-value {
+    font-size: 0.8rem;
+  }
+
+  /* Modals: Edge-to-Edge Safe-Area Landscape Layout */
+  .modal-backdrop {
+    padding: max(6px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+  }
+
+  .modal-card {
+    padding: 12px 14px;
+  }
+
+  .modal-title {
+    font-size: 1.06rem;
+  }
+
+  .modal-header-row {
+    padding-bottom: 8px;
+    margin-bottom: 8px;
+  }
+
+  /* Pause Modal: 2-Column Touch Grid so all 6 buttons fit inside 360px height */
+  .pause-card {
+    max-width: 660px;
+  }
+
+  .pause-actions {
+    margin-top: 10px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .pause-actions .gt-btn {
+    padding: 9px 12px;
+  }
+
+  .pause-actions .gt-btn .btn-label {
+    font-size: 0.88rem;
+  }
+
+  .pause-actions .gt-btn .btn-desc {
+    font-size: 0.68rem;
+  }
+
+  /* Garage & Controls Modals: Full Height Landscape Scrollable Sheets */
+  .garage-card,
+  .keyconfig-card {
+    max-width: 100%;
+    height: calc(100dvh - 12px);
+    max-height: calc(100dvh - 12px);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .garage-header {
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .garage-header-stats {
+    gap: 10px;
+  }
+
+  .g-stat strong {
+    font-size: 0.88rem;
+  }
+
+  .garage-tabs {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    padding-bottom: 6px;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .garage-tab {
+    padding: 6px 12px;
+    font-size: 0.78rem;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .garage-section {
+    padding: 10px;
+  }
+
+  .garage-section-title {
+    font-size: 0.8rem;
+    margin-bottom: 6px;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .option-grid-3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .option-grid-5 {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 5px;
+  }
+
+  .choice-btn {
+    padding: 7px 8px;
+    font-size: 0.75rem;
+  }
+
+  .choice-btn small {
+    font-size: 0.65rem;
+  }
+
+  .slider-row {
+    grid-template-columns: 126px 1fr 76px;
+    gap: 8px;
+    font-size: 0.76rem;
+    min-height: 30px;
+  }
+
+  #garage-dyno-canvas {
+    height: 155px;
+  }
+
+  .keyconfig-note {
+    font-size: 0.72rem;
+    margin-bottom: 6px;
+  }
+
+  .keyconfig-list {
+    flex: 1;
+    min-height: 0;
+    max-height: none;
+    gap: 6px;
+  }
+
+  .keybind-row {
+    padding: 7px 10px;
+  }
+
+  .keybind-label {
+    font-size: 0.8rem;
+  }
+
+  .keybind-btn {
+    min-width: 118px;
+    padding: 6px 10px;
+    font-size: 0.82rem;
+  }
+
+  .replay-list-card {
+    max-width: 100%;
+    height: calc(100dvh - 12px);
+    max-height: calc(100dvh - 12px);
+  }
+
+  .replay-save-card {
+    max-width: 660px;
+  }
+
+  .replay-save-summary {
+    margin: 8px 0 10px;
+    padding: 8px 10px;
+  }
+
+  .replay-save-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px 10px;
+  }
+
+  .replay-save-actions {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .replay-save-actions .gt-btn {
+    padding: 8px 10px;
+  }
 }

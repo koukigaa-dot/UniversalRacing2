@@ -192,6 +192,19 @@ export class VehiclePhysics {
     return this.getTelemetry(input);
   }
 
+  /**
+   * Deterministic fixed-tick step (default 2 substeps = exact 1/60s tick at 120Hz physics).
+   * Used by live recording & replay playback for bit-exact reproduction.
+   */
+  stepFixed(input, substeps = 2) {
+    const dtTotal = FIXED_DT * substeps;
+    this.lapTime += dtTotal;
+    for (let i = 0; i < substeps; i++) {
+      this._step(FIXED_DT, input);
+    }
+    return this.getTelemetry(input);
+  }
+
   _step(dt, input) {
     const sinH = Math.sin(this.heading);
     const cosH = Math.cos(this.heading);
@@ -744,6 +757,11 @@ export class VehiclePhysics {
       bestLap: this.bestLap,
       lapCount: this.lapCount,
       worldPos: { x: this.position.x, y: this.position.y, z: this.position.z },
+      worldVel: {
+        x: this.vxWorld,
+        y: this.localVz * Math.sin(this.lastSurfaceSample?.trackSlopeRad || 0),
+        z: this.vzWorld,
+      },
       heading: this.heading,
       surfaceSample: this.lastSurfaceSample,
     };

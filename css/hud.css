@@ -821,3 +821,480 @@
     transform-origin: bottom right;
   }
 }
+
+@media (max-width: 768px) {
+  .gt-hud-bottom-center {
+    transform: translateX(-50%) scale(0.62);
+    bottom: 6px;
+  }
+  .gt-hud-bottom-left {
+    transform: scale(0.68);
+    left: 10px;
+    bottom: 8px;
+  }
+  .gt-hud-bottom-right {
+    transform: scale(0.66);
+    right: 10px;
+    bottom: 8px;
+  }
+  .gt-hint-bar {
+    display: none;
+  }
+}
+
+/* ==================== DEDICATED MOBILE LANDSCAPE DRIVING HUD (NON-OVERLAPPING) ==================== */
+@media (max-height: 540px) and (orientation: landscape), (max-width: 960px) and (pointer: coarse) {
+  .gt-hud-top {
+    top: max(6px, env(safe-area-inset-top));
+    left: max(10px, env(safe-area-inset-left));
+    right: max(10px, env(safe-area-inset-right));
+  }
+
+  .gt-circuit-tag {
+    padding: 4px 10px;
+  }
+
+  .gt-circuit-name {
+    font-size: 0.78rem;
+  }
+
+  .gt-weather-badge,
+  .gt-machine-badge {
+    font-size: 0.64rem;
+  }
+
+  .gt-timer-panel {
+    padding: 4px 12px;
+  }
+
+  .gt-timer-value {
+    font-size: 1.15rem;
+  }
+
+  .gt-timer-sub-row {
+    font-size: 0.66rem;
+    gap: 10px;
+  }
+
+  .gt-hint-bar {
+    display: none;
+  }
+
+  /* Move Tire & Fuel panel to UPPER-LEFT so left-thumb steering/shift buttons have 100% clear space */
+  .gt-hud-bottom-left {
+    top: calc(max(6px, env(safe-area-inset-top)) + 48px);
+    bottom: auto;
+    left: max(8px, env(safe-area-inset-left));
+    transform: scale(0.64);
+    transform-origin: top left;
+    gap: 6px;
+  }
+
+  /* Move Mini-Map & G-Meter to UPPER-RIGHT so right-thumb GAS/BRK/HB pedals have 100% clear space */
+  .gt-hud-bottom-right {
+    top: calc(max(6px, env(safe-area-inset-top)) + 42px);
+    bottom: auto;
+    right: max(8px, env(safe-area-inset-right));
+    flex-direction: row;
+    align-items: flex-start;
+    transform: scale(0.62);
+    transform-origin: top right;
+    gap: 6px;
+  }
+
+  /* Compact GT Instrument Cluster (+ Boost Gauge) nestled cleanly between left & right thumbs */
+  .gt-hud-bottom-center {
+    bottom: max(4px, env(safe-area-inset-bottom));
+    transform: translateX(-50%) scale(0.58);
+    transform-origin: bottom center;
+  }
+
+  .mobile-quick-bar {
+    top: max(6px, env(safe-area-inset-top));
+    right: max(10px, env(safe-area-inset-right));
+    gap: 4px;
+  }
+
+  .mob-quick-btn {
+    padding: 5px 8px;
+    font-size: 0.68rem;
+  }
+
+  .mobile-gyro-bar {
+    top: calc(max(6px, env(safe-area-inset-top)) + 52px);
+  }
+
+  /* Ergonomic thumb-sized controls for 360-440px tall landscape phone screens */
+  .mob-kind-steer {
+    width: 72px;
+    height: 72px;
+  }
+
+  .mob-kind-pedal-gas {
+    width: 70px;
+    height: 104px;
+  }
+
+  .mob-kind-pedal-brk {
+    width: 66px;
+    height: 86px;
+  }
+
+  .mob-kind-shift {
+    width: 68px;
+    height: 40px;
+  }
+
+  .mob-kind-aux {
+    width: 62px;
+    height: 42px;
+  }
+}
+
+/* ==================== MOBILE MULTI-TOUCH OVERLAY & DRAG LAYOUT EDITOR ==================== */
+.mobile-controls-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+
+.mobile-controls-overlay.hidden {
+  display: none;
+}
+
+.mobile-controls-overlay.edit-mode {
+  z-index: 160;
+  pointer-events: auto;
+  background: rgba(6, 10, 18, 0.72);
+  backdrop-filter: blur(4px);
+}
+
+.mobile-edit-banner {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  justify-content: center;
+  padding: 10px 16px;
+  background: rgba(12, 18, 30, 0.94);
+  border: 1px solid rgba(56, 214, 255, 0.55);
+  border-radius: 8px;
+  color: #fff;
+  font-size: 0.85rem;
+  font-weight: 700;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.65);
+  pointer-events: auto;
+}
+
+.mobile-edit-banner.hidden {
+  display: none;
+}
+
+.mobile-edit-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.mobile-quick-bar {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: flex;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.mobile-controls-overlay.edit-mode .mobile-quick-bar {
+  display: none;
+}
+
+.mob-quick-btn {
+  padding: 6px 10px;
+  font-family: var(--font-display);
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #e6f0ff;
+  background: rgba(10, 15, 26, 0.74);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 5px;
+  backdrop-filter: blur(8px);
+  touch-action: none;
+}
+
+.mob-quick-btn:active {
+  background: rgba(230, 25, 46, 0.55);
+  border-color: #ff475a;
+}
+
+.mobile-gyro-bar {
+  position: absolute;
+  top: 74px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  background: rgba(8, 12, 22, 0.76);
+  border: 1px solid rgba(56, 214, 255, 0.35);
+  border-radius: 999px;
+  pointer-events: auto;
+}
+
+.mobile-gyro-bar.hidden {
+  display: none;
+}
+
+.mob-gyro-tag {
+  font-family: var(--font-display);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: #38d6ff;
+}
+
+.mob-gyro-track {
+  position: relative;
+  width: 112px;
+  height: 6px;
+  background: rgba(255, 255, 255, 0.15);
+  border-radius: 999px;
+}
+
+.mob-gyro-center {
+  position: absolute;
+  left: 50%;
+  top: -2px;
+  width: 2px;
+  height: 10px;
+  background: rgba(255, 255, 255, 0.5);
+  transform: translateX(-50%);
+}
+
+.mob-gyro-dot {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #38d6ff;
+  box-shadow: 0 0 8px rgba(56, 214, 255, 0.9);
+  transform: translate(-50%, -50%);
+}
+
+.mob-gyro-cal-btn {
+  padding: 2px 8px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 999px;
+}
+
+.mobile-buttons-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.mob-btn {
+  position: absolute;
+  pointer-events: auto;
+  touch-action: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  color: #ffffff;
+  background: rgba(12, 18, 30, 0.74);
+  border: 2px solid rgba(255, 255, 255, 0.34);
+  border-radius: 14px;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  font-family: var(--font-display);
+  cursor: pointer;
+}
+
+.mob-btn.gyro-hidden {
+  display: none;
+}
+
+.mob-btn-main {
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: 0.05em;
+}
+
+.mob-btn-sub {
+  font-size: 0.62rem;
+  font-weight: 600;
+  color: rgba(215, 228, 248, 0.78);
+}
+
+.mob-kind-steer {
+  width: 82px;
+  height: 82px;
+  border-radius: 18px;
+}
+
+.mob-kind-pedal-gas {
+  width: 78px;
+  height: 118px;
+  border-color: rgba(56, 214, 255, 0.65);
+  background: linear-gradient(180deg, rgba(22, 92, 160, 0.65), rgba(10, 22, 40, 0.85));
+}
+
+.mob-kind-pedal-brk {
+  width: 74px;
+  height: 96px;
+  border-color: rgba(255, 71, 90, 0.68);
+  background: linear-gradient(180deg, rgba(165, 24, 42, 0.65), rgba(30, 10, 16, 0.85));
+}
+
+.mob-kind-shift {
+  width: 74px;
+  height: 46px;
+  border-radius: 10px;
+}
+
+.mob-kind-shift .mob-btn-main {
+  font-size: 0.92rem;
+}
+
+.mob-kind-aux {
+  width: 68px;
+  height: 48px;
+  border-radius: 10px;
+  border-color: rgba(255, 191, 36, 0.65);
+}
+
+.mob-kind-aux .mob-btn-main {
+  font-size: 0.96rem;
+}
+
+.mob-btn.pressed {
+  background: rgba(230, 25, 46, 0.58);
+  border-color: #ffffff;
+  box-shadow: 0 0 18px rgba(255, 65, 85, 0.75);
+}
+
+.mob-kind-pedal-gas.pressed {
+  background: rgba(30, 167, 255, 0.7);
+  box-shadow: 0 0 18px rgba(56, 214, 255, 0.85);
+}
+
+.mobile-controls-overlay.edit-mode .mob-btn {
+  border-style: dashed;
+  border-color: #38d6ff;
+  cursor: grab;
+}
+
+.mobile-controls-overlay.edit-mode .mob-btn.dragging {
+  cursor: grabbing;
+  border-style: solid;
+  border-color: #ffbf24;
+  box-shadow: 0 0 22px rgba(255, 191, 36, 0.85);
+}
+
+/* ==================== LIVE REPLAY PLAYBACK BAR ==================== */
+.replay-playback-bar {
+  position: fixed;
+  top: 76px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 65;
+  width: min(560px, calc(100vw - 24px));
+  padding: 8px 12px;
+  background: rgba(8, 12, 22, 0.84);
+  border: 1px solid rgba(56, 214, 255, 0.42);
+  border-radius: 8px;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  pointer-events: auto;
+}
+
+.replay-playback-bar.hidden {
+  display: none;
+}
+
+.replay-bar-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.replay-live-pill {
+  font-family: var(--font-display);
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: #ff475a;
+  white-space: nowrap;
+}
+
+.replay-progress-track {
+  flex: 1;
+  height: 6px;
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.replay-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #e6192e, #38d6ff);
+  transition: width 0.08s linear;
+}
+
+.replay-progress-time {
+  font-family: var(--font-display);
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #d7e4f8;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.replay-bar-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.replay-bar-controls .gt-btn-sm {
+  padding: 5px 10px;
+  font-size: 0.78rem;
+}
+
+@media (max-height: 540px) and (orientation: landscape), (max-width: 960px) and (pointer: coarse) {
+  .replay-playback-bar {
+    top: calc(max(6px, env(safe-area-inset-top)) + 54px);
+    padding: 5px 8px;
+    gap: 4px;
+  }
+
+  .replay-bar-controls .gt-btn-sm {
+    padding: 4px 8px;
+    font-size: 0.7rem;
+  }
+}

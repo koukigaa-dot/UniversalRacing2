@@ -121,6 +121,9 @@ export class EngineWorkletCore {
     this.targetBoostBar = 0;
     this.liveBoostBar = 0;
     this.maxBoostBar = 0;
+    // Physical acoustic Doppler pitch multiplier (c + v_listener) / (c - v_source)
+    this.targetDoppler = 1.0;
+    this.dopplerRatio = 1.0;
 
     // 720-degree 4-stroke cycle phase [0..1) representing 2 crank revolutions
     this.cyclePhase = 0;
@@ -302,6 +305,10 @@ export class EngineWorkletCore {
     if (Number.isFinite(msg.turboSize)) this.turboSize = clamp(msg.turboSize | 0, 0, 2);
     if (Number.isFinite(msg.boostBar)) this.targetBoostBar = clamp(msg.boostBar, 0, 3.5);
     if (Number.isFinite(msg.maxBoostBar)) this.maxBoostBar = clamp(msg.maxBoostBar, 0, 3.5);
+    if (Number.isFinite(msg.dopplerRatio)) {
+      this.targetDoppler = clamp(msg.dopplerRatio, 0.55, 1.85);
+      if (msg.snapDoppler) this.dopplerRatio = this.targetDoppler;
+    }
   }
 
   triggerShift(rpmFrac = 0.7, isDownshift = false) {
@@ -315,35 +322,36 @@ export class EngineWorkletCore {
 
   _updateFilters(rpmFrac, throttle) {
     const sr = this.sr;
-    // Scale exhaust body lowpass with firing frequency so high-revving V10/V12/4R retain full fundamental punch
-    const firingHz = (this.rpm / 120) * this.cylCount;
-    const fBody = clamp(280 + firingHz * 1.45 + throttle * 380, 180, 3400);
+    const dop = this.dopplerRatio;
+    // Scale exhaust body & manifold formants by Doppler ratio so full exhaust timbre shifts during high-speed flybys!
+    const firingHz = (this.rpm / 120) * this.cylCount * dop;
+    const fBody = clamp((280 + throttle * 380) * dop + firingHz * 1.45, 140, 4800);
     this.svfBody.setParams(fBody, 0.85, sr);
 
-    const f1 = clamp(this.formant1Base + this.formant1Rpm * rpmFrac + throttle * 240, 120, 5800);
-    const f2 = clamp(this.formant2Base + this.formant2Rpm * rpmFrac + throttle * 460, 350, 9200);
+    const f1 = clamp((this.formant1Base + this.formant1Rpm * rpmFrac + throttle * 240) * dop, 110, 7600);
+    const f2 = clamp((this.formant2Base + this.formant2Rpm * rpmFrac + throttle * 460) * dop, 320, 11800);
     this.svfFormant1.setParams(f1, this.formant1Q, sr);
     this.svfFormant2.setParams(f2, this.formant2Q, sr);
 
     // Intake airbox / ITB induction resonance opens dramatically with throttle!
-    const fIntake = clamp(420 + rpmFrac * 1550 + throttle * 520, 250, 5200);
+    const fIntake = clamp((420 + rpmFrac * 1550 + throttle * 520) * dop, 220, 6800);
     this.svfIntake.setParams(fIntake, 1.55 + throttle * 0.7, sr);
 
     // Exhaust gas flow turbulence & overrun pop cavity
-    const fNoise = clamp(320 + rpmFrac * 1850 + throttle * 650, 220, 6800);
+    const fNoise = clamp((320 + rpmFrac * 1850 + throttle * 650) * dop, 200, 8200);
     this.svfNoise.setParams(fNoise, 1.1, sr);
-    this.svfOverrun.setParams(clamp(380 + rpmFrac * 420, 240, 1400), 1.9, sr);
+    this.svfOverrun.setParams(clamp((380 + rpmFrac * 420) * dop, 220, 1900), 1.9, sr);
 
     // X2014 Suction Fan duct airflow bandpass, Turbo BOV, & Supercharger housing resonance
     if (this.fanSuctionAmt > 0.01) {
-      this.svfFan.setParams(clamp(680 + rpmFrac * 1950, 400, 4200), 2.1, sr);
+      this.svfFan.setParams(clamp((680 + rpmFrac * 1950) * dop, 340, 5800), 2.1, sr);
     }
     if (this.aspirationMode === 1) {
       const bovBase = this.turboSize === 0 ? 3100 : this.turboSize === 2 ? 2150 : 2550;
-      this.svfBov.setParams(bovBase, 2.3, sr);
+      this.svfBov.setParams(clamp(bovBase * dop, 900, 8500), 2.3, sr);
     }
     if (this.aspirationMode === 2) {
-      const scCenter = clamp((this.rpm / 60) * 16.5, 420, 6200);
+      const scCenter = clamp((this.rpm / 60) * 16.5 * dop, 320, 8200);
       this.svfSc.setParams(scCenter, 2.6, sr);
     }
   }
@@ -357,10 +365,11 @@ export class EngineWorkletCore {
     const rpmAlpha = 1 - Math.exp(-32 * invSr);
     const thrAlpha = 1 - Math.exp(-42 * invSr);
     const spdAlpha = 1 - Math.exp(-18 * invSr);
+    const dopAlpha = 1 - Math.exp(-36 * invSr);
 
-    // Delay lengths in samples (converted once per block)
-    const delaySamplesA = this.bankDelayMsA * 0.001 * sr;
-    const delaySamplesB = this.bankDelayMsB * 0.001 * sr;
+    // Base delay lengths in samples (scaled live by Doppler ratio per sample!)
+    const baseDelaySamplesA = this.bankDelayMsA * 0.001 * sr;
+    const baseDelaySamplesB = this.bankDelayMsB * 0.001 * sr;
     const tailBaseSamples = this.tailDelayMs * 0.001 * sr;
     const asphaltL = 0.0017 * sr;
     const asphaltR = 0.0023 * sr;
@@ -374,8 +383,13 @@ export class EngineWorkletCore {
       this.throttle += (this.targetThrottle - this.throttle) * thrAlpha;
       this.speedKmh += (this.targetSpeedKmh - this.speedKmh) * spdAlpha;
       this.liveBoostBar += (this.targetBoostBar - this.liveBoostBar) * (22 * invSr);
+      this.dopplerRatio += (this.targetDoppler - this.dopplerRatio) * dopAlpha;
 
       const rpm = this.rpm;
+      const dop = this.dopplerRatio;
+      const invDop = 1 / dop;
+      const delaySamplesA = baseDelaySamplesA * invDop;
+      const delaySamplesB = baseDelaySamplesB * invDop;
       const revLimit = this.revLimit;
       const rpmFrac = clamp((rpm - 850) / Math.max(1200, revLimit - 850), 0, 1.08);
       const thr = this.throttle;
@@ -428,8 +442,8 @@ export class EngineWorkletCore {
         brapGate = 1.0 - this.rotaryBrap * idleAmt * 0.58 * (1 - wave);
       }
 
-      // Advance 720-degree 4-stroke cycle phase: 1 full cycle = 2 crankshaft revolutions => rpm / 120 Hz
-      const cycleHz = rpm / 120;
+      // Advance 720-degree 4-stroke cycle phase shifted by acoustic Doppler ratio!
+      const cycleHz = (rpm / 120) * dop;
       const dCycle = cycleHz * invSr;
       this.prevCyclePhase = this.cyclePhase;
       this.cyclePhase += dCycle;
@@ -510,8 +524,8 @@ export class EngineWorkletCore {
       bankBSum *= cylNorm;
       intakeSum *= cylNorm;
 
-      // Subtle low-frequency crankshaft pressure thump (physical cylinder-block vibration)
-      const crankFreq = Math.min(280, (rpm / 60) * Math.min(4, this.cylCount * 0.25));
+      // Subtle low-frequency crankshaft pressure thump (physical cylinder-block vibration, Doppler-shifted)
+      const crankFreq = Math.min(720, (rpm / 60) * Math.min(4, this.cylCount * 0.25) * dop);
       this.crankSubPhase += crankFreq * invSr;
       if (this.crankSubPhase >= 1) this.crankSubPhase -= 1;
       const crankSub = Math.sin(this.crankSubPhase * TWO_PI) * this.subBassGain * (0.28 + 0.55 * thr) * brapGate;
@@ -559,9 +573,9 @@ export class EngineWorkletCore {
       const inB = fastTanh(bankBSum + popSignal * 0.45 - this.pipeBDamp * this.pipeFeedback * 0.65);
       this.pipeB.write(inB);
 
-      // Collector merges both banks into main tailpipe waveguide (subtle heat/flow length shift with RPM)
+      // Collector merges both banks into main tailpipe waveguide (subtle heat/flow length shift + Doppler shift)
       const collectorRaw = (inA + inB) * 0.64 + crankSub * 0.55;
-      const tailDelay = tailBaseSamples * (1.0 - 0.14 * rpmFrac);
+      const tailDelay = tailBaseSamples * (1.0 - 0.14 * rpmFrac) * invDop;
       const tailRef = this.tailPipe.readFrac(tailDelay);
       this.tailDamp += (tailRef - this.tailDamp) * (0.28 + 0.16 * thr);
       const tailWave = fastTanh((collectorRaw + this.tailDamp * this.pipeFeedback) * (0.90 + 0.35 * thr));
@@ -602,10 +616,10 @@ export class EngineWorkletCore {
           this.bovFlutterPhase = 0;
         }
 
-        // Turbine pitch profile differs clearly by Low / Mid / High turbo housing size
+        // Turbine pitch profile differs clearly by Low / Mid / High turbo housing size + Doppler shift
         const baseHz = this.turboSize === 0 ? 2550 : this.turboSize === 2 ? 1750 : 2100;
         const spanHz = this.turboSize === 0 ? 3400 : this.turboSize === 2 ? 4850 : 3950;
-        const turboHz = clamp(baseHz + Math.min(1.6, this.turboBoost) * spanHz * 0.68 + rpmFrac * 1350, 900, 9600);
+        const turboHz = clamp((baseHz + Math.min(1.6, this.turboBoost) * spanHz * 0.68 + rpmFrac * 1350) * dop, 650, 12500);
         this.turboPhase += turboHz * invSr;
         if (this.turboPhase >= 1) this.turboPhase -= 1;
 
@@ -628,7 +642,7 @@ export class EngineWorkletCore {
         this.turboBoost = 0;
         this.bovEnv = 0;
         const scBarNorm = clamp((this.maxBoostBar || 0.9) / 1.2, 0.25, 1.35);
-        const scFundamental = clamp((rpm / 60) * 14.5, 220, 6200);
+        const scFundamental = clamp((rpm / 60) * 14.5 * dop, 180, 9500);
         this.scPhase1 += scFundamental * invSr;
         if (this.scPhase1 >= 1) this.scPhase1 -= 1;
         this.scPhase2 += (scFundamental * 2.004) * invSr;
@@ -655,7 +669,7 @@ export class EngineWorkletCore {
       let gearboxSig = 0;
       if (this.gearboxWhineAmt > 0.01 && this.speedKmh > 12 && this.gear > 0) {
         const spdNorm = clamp(this.speedKmh / 320, 0, 1.4);
-        const whineHz = clamp(320 + spdNorm * 2450 + this.gear * 95, 220, 4800);
+        const whineHz = clamp((320 + spdNorm * 2450 + this.gear * 95) * dop, 180, 7600);
         this.gearWhinePhase += whineHz * invSr;
         if (this.gearWhinePhase >= 1) this.gearWhinePhase -= 1;
         this.gearWhinePhase2 += (whineHz * 1.502) * invSr;
@@ -670,8 +684,8 @@ export class EngineWorkletCore {
       // ==================== X2014 ACTIVE REAR SUCTION FAN TURBINE ====================
       let fanSig = 0;
       if (this.fanSuctionAmt > 0.01) {
-        // 10-blade high-speed axial suction fan: jet-like filtered airflow + harmonic turbine spin
-        const fanBaseHz = 420 + rpmFrac * 1850;
+        // 10-blade high-speed axial suction fan: jet-like filtered airflow + harmonic turbine spin (Doppler-shifted)
+        const fanBaseHz = clamp((420 + rpmFrac * 1850) * dop, 240, 6400);
         this.fanPhase1 += fanBaseHz * invSr;
         if (this.fanPhase1 >= 1) this.fanPhase1 -= 1;
         this.fanPhase2 += (fanBaseHz * 2.02) * invSr;

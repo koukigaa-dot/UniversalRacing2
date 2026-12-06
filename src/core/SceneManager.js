@@ -1,7 +1,15 @@
 import * as THREE from 'three';
 import { buildCircuitSceneGroup } from '../circuits/CircuitBuilder.js';
 
-const CAMERA_MODES = [
+const DRIVING_CAMERA_MODES = [
+  { id: 'chase', name: 'CHASE' },
+  { id: 'hood', name: 'HOOD' },
+  { id: 'bumper', name: 'BUMPER' },
+];
+
+const REPLAY_CAMERA_MODES = [
+  { id: 'replay_tv', name: 'TV REPLAY' },
+  { id: 'replay_follow', name: 'REPLAY CHASE' },
   { id: 'chase', name: 'CHASE' },
   { id: 'hood', name: 'HOOD' },
   { id: 'bumper', name: 'BUMPER' },
@@ -28,9 +36,35 @@ export class SceneManager {
 
     this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.15, 2500);
     this.cameraModeIndex = 0;
+    this.replayCameraEnabled = false;
+    this._savedDrivingCamIdx = 0;
     this.cameraLookTarget = new THREE.Vector3();
     this.cameraCurrentPos = new THREE.Vector3(0, 4, -9);
     this.orbitAngle = 0;
+
+    // Trackside GT Broadcast TV Camera state (approach -> brief parallel rail glide -> receding hold)
+    this.trackSamples = null;
+    this.trackSegLenM = 6.5;
+    this.tvCamPos = new THREE.Vector3();
+    this.tvCamActive = false;
+    this.tvCamAnchorIdx = -1;
+    this.tvCamShotCounter = 0;
+    this.tvCamAge = 0;
+    this.tvCamSide = 1;
+    this.tvCamHeight = 5.0;
+    this.tvCamLatExtra = 10.0;
+    this.tvRailIdxFloat = 0;
+    this.tvRailTraveledM = 0;
+    this.tvRailMaxM = 48;
+    this.tvRailSpeed = 0;
+    this.replayFollowPhase = 0;
+
+    // 3D spatial audio listener tracking (camera velocity & cut detection for clean Doppler shift)
+    this._prevCamPos = new THREE.Vector3();
+    this._camVelocity = new THREE.Vector3();
+    this._camForward = new THREE.Vector3(0, 0, -1);
+    this._camUp = new THREE.Vector3(0, 1, 0);
+    this._cameraDidCut = true;
 
     this.rainParticles = null;
     this.rainActive = false;
@@ -82,6 +116,16 @@ export class SceneManager {
       this.scene.remove(this.environmentGroup);
     }
 
+    this.trackSamples = trackData?.samples || null;
+    if (this.trackSamples && this.trackSamples.length > 2) {
+      const s0 = this.trackSamples[0];
+      const s1 = this.trackSamples[1];
+      this.trackSegLenM = Math.max(1.5, Math.hypot(s1.x - s0.x, s1.z - s0.z));
+    } else {
+      this.trackSegLenM = 6.5;
+    }
+    this.tvCamActive = false;
+    this.tvCamAnchorIdx = -1;
     this.environmentGroup = buildCircuitSceneGroup(trackData, circuitMeta);
     this.scene.add(this.environmentGroup);
   }
@@ -119,13 +163,39 @@ export class SceneManager {
     }
   }
 
+  _getActiveCameraModes() {
+    return this.replayCameraEnabled ? REPLAY_CAMERA_MODES : DRIVING_CAMERA_MODES;
+  }
+
+  setReplayCameraMode(enabled) {
+    const next = Boolean(enabled);
+    if (next === this.replayCameraEnabled) return this.getCameraMode();
+    if (next) {
+      this._savedDrivingCamIdx = this.cameraModeIndex;
+      this.replayCameraEnabled = true;
+      this.cameraModeIndex = 0; // Start replay on cinematic TV REPLAY broadcast camera!
+      this.tvCamActive = false;
+      this.tvCamAnchorIdx = -1;
+      this.replayFollowPhase = 0;
+    } else {
+      this.replayCameraEnabled = false;
+      this.cameraModeIndex = this._savedDrivingCamIdx % DRIVING_CAMERA_MODES.length;
+      this.tvCamActive = false;
+    }
+    return this.getCameraMode();
+  }
+
   cycleCameraMode() {
-    this.cameraModeIndex = (this.cameraModeIndex + 1) % CAMERA_MODES.length;
-    return CAMERA_MODES[this.cameraModeIndex];
+    const modes = this._getActiveCameraModes();
+    this.cameraModeIndex = (this.cameraModeIndex + 1) % modes.length;
+    this.tvCamActive = false;
+    this._cameraDidCut = true;
+    return modes[this.cameraModeIndex];
   }
 
   getCameraMode() {
-    return CAMERA_MODES[this.cameraModeIndex];
+    const modes = this._getActiveCameraModes();
+    return modes[this.cameraModeIndex % modes.length];
   }
 
   updateCamera(dt, targetObject, mode = 'driving', speedKmh = 0, visualSpec = null) {
@@ -135,7 +205,7 @@ export class SceneManager {
     const chaseDist = visualSpec?.chaseDist ?? 6.1;
     const chaseHeight = visualSpec?.chaseHeight ?? 2.2;
     const hoodCam = visualSpec?.hoodCam ?? [0, 1.22, 0.4];
-    const bumperCam = visualSpec?.bumperCam ?? [0, 0.52, 2.2];
+    const bumperCam = visualSpec?.bumperCam ?? [0, 0.78, 2.2];
 
     // Keep shadow camera centered around the car
     this.sunLight.position.set(carPos.x + 60, carPos.y + 110, carPos.z + 45);
@@ -166,10 +236,40 @@ export class SceneManager {
       return;
     }
 
-    const camMode = CAMERA_MODES[this.cameraModeIndex].id;
+    const modes = this._getActiveCameraModes();
+    const camMode = modes[this.cameraModeIndex % modes.length].id;
     const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(targetObject.quaternion);
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(targetObject.quaternion);
     const left = new THREE.Vector3(1, 0, 0).applyQuaternion(targetObject.quaternion);
+
+    if (camMode === 'replay_tv') {
+      this._updateReplayTvCamera(dt, carPos, forward, speedKmh);
+      return;
+    }
+
+    if (camMode === 'replay_follow') {
+      // Cinematic Gran Turismo third-person sweeping replay follow camera (lower heroic crane angle + subtle orbit drift)
+      this.replayFollowPhase += dt * 0.36;
+      const swing = Math.sin(this.replayFollowPhase) * 0.55;
+      const dist = chaseDist * (1.28 + 0.14 * Math.cos(this.replayFollowPhase * 0.7));
+      const height = chaseHeight * (0.82 + 0.25 * Math.sin(this.replayFollowPhase * 0.5));
+      const desiredPos = carPos
+        .clone()
+        .addScaledVector(forward, -dist * Math.cos(swing))
+        .addScaledVector(left, dist * Math.sin(swing))
+        .addScaledVector(up, height);
+      this.cameraCurrentPos.lerp(desiredPos, Math.min(1, dt * 4.2));
+      this.camera.position.copy(this.cameraCurrentPos);
+
+      const desiredLook = carPos.clone().addScaledVector(forward, 2.2).addScaledVector(up, 0.72);
+      this.cameraLookTarget.lerp(desiredLook, Math.min(1, dt * 11));
+      this.camera.lookAt(this.cameraLookTarget);
+
+      const targetFov = Math.min(62, 46 + speedKmh * 0.032);
+      this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 4.5);
+      this.camera.updateProjectionMatrix();
+      return;
+    }
 
     // Subtle speed-based FOV sensation
     const targetFov = camMode === 'chase'
@@ -204,15 +304,191 @@ export class SceneManager {
         .addScaledVector(up, bumperCam[1])
         .addScaledVector(forward, bumperCam[2]);
       this.camera.position.copy(bumperPos);
-      this.camera.lookAt(carPos.clone().addScaledVector(forward, 28).addScaledVector(up, bumperCam[1] - 0.04));
+      this.camera.lookAt(carPos.clone().addScaledVector(forward, 28).addScaledVector(up, bumperCam[1] - 0.02));
     }
+  }
+
+  _sampleTvRailPosition(idxFloat, sideSign, latExtra, camHeight, outVec) {
+    const samples = this.trackSamples;
+    const N = samples.length;
+    const wrapped = ((idxFloat % N) + N) % N;
+    const i0 = Math.floor(wrapped);
+    const i1 = (i0 + 1) % N;
+    const frac = wrapped - i0;
+    const a = samples[i0];
+    const b = samples[i1];
+
+    const sx = a.x + (b.x - a.x) * frac;
+    const sy = a.y + (b.y - a.y) * frac;
+    const sz = a.z + (b.z - a.z) * frac;
+    const lx = a.lx + (b.lx - a.lx) * frac;
+    const lz = a.lz + (b.lz - a.lz) * frac;
+    const lLen = Math.hypot(lx, lz) || 1;
+    const ulx = lx / lLen;
+    const ulz = lz / lLen;
+    const hw = ((a.width || 12) + ((b.width || 12) - (a.width || 12)) * frac) * 0.5;
+    const bankRad = (a.bankRad || 0) + ((b.bankRad || 0) - (a.bankRad || 0)) * frac;
+
+    const latOff = (hw + latExtra) * sideSign;
+    const bankLift = -Math.max(-(hw + 2), Math.min(hw + 2, latOff)) * Math.tan(bankRad);
+    outVec.set(
+      sx + ulx * latOff,
+      Math.max(sy + bankLift, sy) + camHeight,
+      sz + ulz * latOff
+    );
+  }
+
+  _updateReplayTvCamera(dt, carPos, forward, speedKmh = 0) {
+    const samples = this.trackSamples;
+    const distToCam = this.tvCamActive ? this.tvCamPos.distanceTo(carPos) : Infinity;
+    const toCar = carPos.clone().sub(this.tvCamPos);
+    const passedCamDist = toCar.dot(forward);
+
+    // Hold each TV camera much longer: wait for car to approach, glide alongside on a rail,
+    // then keep tracking with telephoto zoom until the car pulls far away down the circuit!
+    const teleported = distToCam > 270;
+    const pulledFarAway =
+      this.tvCamAge > 2.2 &&
+      (passedCamDist > 135 || (passedCamDist > 75 && distToCam > 195));
+    const needCut = !this.tvCamActive || teleported || pulledFarAway;
+
+    if (needCut) {
+      this.tvCamShotCounter += 1;
+      this.tvCamSide = this.tvCamShotCounter % 2 === 0 ? 1 : -1;
+      const shotKind = this.tvCamShotCounter % 3; // 0: low curb hero, 1: elevated corner jib, 2: sweeping high crane
+      this.tvCamHeight = shotKind === 0 ? 2.4 : shotKind === 1 ? 6.4 : 11.8;
+      this.tvCamLatExtra = shotKind === 0 ? 6.0 : shotKind === 1 ? 11.5 : 17.5;
+      this.tvRailMaxM = shotKind === 2 ? 62 : 46;
+      this.tvRailTraveledM = 0;
+      this.tvRailSpeed = 0;
+      this.tvCamAge = 0;
+
+      // Place next camera 105–165m ahead depending on car speed so approach + parallel + departure feel unhurried
+      const aheadDistM = Math.max(100, Math.min(165, 100 + speedKmh * 0.20));
+
+      if (samples && samples.length > 20) {
+        let bestIdx = 0;
+        let bestD2 = Infinity;
+        const N = samples.length;
+        for (let i = 0; i < N; i += 2) {
+          const s = samples[i];
+          const d2 = (carPos.x - s.x) ** 2 + (carPos.z - s.z) ** 2 + (carPos.y - s.y) ** 2 * 9;
+          if (d2 < bestD2) {
+            bestD2 = d2;
+            bestIdx = i;
+          }
+        }
+        const aheadSteps = Math.max(12, Math.round(aheadDistM / this.trackSegLenM));
+        const anchorIdx = (bestIdx + aheadSteps) % N;
+        this.tvCamAnchorIdx = anchorIdx;
+        this.tvRailIdxFloat = anchorIdx;
+        this._sampleTvRailPosition(
+          this.tvRailIdxFloat,
+          this.tvCamSide,
+          this.tvCamLatExtra,
+          this.tvCamHeight,
+          this.tvCamPos
+        );
+      } else {
+        const right = new THREE.Vector3(-forward.z, 0, forward.x).normalize();
+        this.tvCamPos
+          .copy(carPos)
+          .addScaledVector(forward, aheadDistM)
+          .addScaledVector(right, (6 + this.tvCamLatExtra) * this.tvCamSide)
+          .add(new THREE.Vector3(0, this.tvCamHeight, 0));
+      }
+
+      this.tvCamActive = true;
+      this._cameraDidCut = true;
+      this.camera.position.copy(this.tvCamPos);
+      this.cameraLookTarget.copy(carPos).add(new THREE.Vector3(0, 0.85, 0));
+    } else {
+      this.tvCamAge += dt;
+
+      // Brief smooth parallel rail-tracking glide when the car comes alongside (-28m .. rail end),
+      // then decelerate smoothly to a halt while holding the departing car in telephoto view!
+      const carSpeedMs = Math.max(0, speedKmh / 3.6);
+      let targetRailSpeed = 0;
+      if (passedCamDist >= -28 && this.tvRailTraveledM < this.tvRailMaxM && carSpeedMs > 6) {
+        const remainFrac = Math.max(0, Math.min(1, (this.tvRailMaxM - this.tvRailTraveledM) / 14));
+        const entryFrac = Math.max(0, Math.min(1, (passedCamDist + 28) / 22));
+        // Glide at ~52% of car speed: noticeably runs alongside, yet lets the car overtake cleanly with rich Doppler!
+        targetRailSpeed = Math.min(54, carSpeedMs * 0.52) * entryFrac * remainFrac;
+      }
+
+      this.tvRailSpeed += (targetRailSpeed - this.tvRailSpeed) * Math.min(1, dt * 4.5);
+      const stepM = this.tvRailSpeed * dt;
+      if (stepM > 0.001) {
+        this.tvRailTraveledM += stepM;
+        if (samples && samples.length > 20) {
+          this.tvRailIdxFloat += stepM / this.trackSegLenM;
+          this._sampleTvRailPosition(
+            this.tvRailIdxFloat,
+            this.tvCamSide,
+            this.tvCamLatExtra,
+            this.tvCamHeight,
+            this.tvCamPos
+          );
+        } else {
+          this.tvCamPos.addScaledVector(forward, stepM);
+        }
+      }
+    }
+
+    this.camera.position.copy(this.tvCamPos);
+    const desiredLook = carPos.clone().add(new THREE.Vector3(0, 0.85, 0));
+    this.cameraLookTarget.lerp(desiredLook, Math.min(1, dt * 16));
+    this.camera.lookAt(this.cameraLookTarget);
+
+    // Dynamic broadcast telephoto zoom (wide ~52° during close parallel pass, smooth ~20° telephoto as car recedes!)
+    const liveDist = this.camera.position.distanceTo(carPos);
+    const targetFov = Math.max(20, Math.min(52, 54 - (liveDist - 16) * 0.24));
+    this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 6);
+    this.camera.updateProjectionMatrix();
   }
 
   snapCameraToTarget(targetObject) {
     if (!targetObject) return;
+    this.tvCamActive = false;
+    this._cameraDidCut = true;
     const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(targetObject.quaternion);
     this.cameraCurrentPos.copy(targetObject.position).addScaledVector(forward, -6.1).add(new THREE.Vector3(0, 2.25, 0));
     this.cameraLookTarget.copy(targetObject.position).addScaledVector(forward, 5.5);
+    this.camera.position.copy(this.cameraCurrentPos);
+    this.camera.lookAt(this.cameraLookTarget);
+    this._prevCamPos.copy(this.camera.position);
+    this._camVelocity.set(0, 0, 0);
+  }
+
+  /**
+   * Computes current 3D AudioListener pose & world velocity of the active camera for 3D spatialization + Doppler effect.
+   */
+  getCameraAudioFrame(dt) {
+    this.camera.updateMatrixWorld();
+    const pos = this.camera.position;
+    this._camForward.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+    this._camUp.set(0, 1, 0).applyQuaternion(this.camera.quaternion).normalize();
+
+    const jumped = pos.distanceToSquared(this._prevCamPos) > 16 * 16;
+    const didCut = this._cameraDidCut || jumped;
+    if (didCut || dt <= 0.0001) {
+      this._camVelocity.set(0, 0, 0);
+    } else {
+      this._camVelocity.subVectors(pos, this._prevCamPos).divideScalar(dt);
+      // Clamp extreme spikes during lag frames
+      const spd = this._camVelocity.length();
+      if (spd > 180) this._camVelocity.multiplyScalar(180 / spd);
+    }
+    this._prevCamPos.copy(pos);
+    this._cameraDidCut = false;
+
+    return {
+      position: { x: pos.x, y: pos.y, z: pos.z },
+      forward: { x: this._camForward.x, y: this._camForward.y, z: this._camForward.z },
+      up: { x: this._camUp.x, y: this._camUp.y, z: this._camUp.z },
+      velocity: { x: this._camVelocity.x, y: this._camVelocity.y, z: this._camVelocity.z },
+      didCut,
+    };
   }
 
   render() {

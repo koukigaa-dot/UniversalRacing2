@@ -1,5 +1,36 @@
 import { getEngineSoundProfile } from './EngineSoundProfiles.js';
 
+const SPEED_OF_SOUND_MS = 343.0;
+
+/**
+ * Computes exact acoustic Doppler pitch multiplier:
+ *   f_obs / f_src = (c + v_listener_toward_source) / (c - v_source_toward_listener)
+ * Returns > 1.0 when vehicle approaches camera, < 1.0 when receding, and ~1.0 when co-moving.
+ */
+export function computeDopplerRatio(sourcePos, sourceVel, listenerPos, listenerVel) {
+  if (!sourcePos || !listenerPos) return 1.0;
+  const dx = listenerPos.x - sourcePos.x;
+  const dy = listenerPos.y - sourcePos.y;
+  const dz = listenerPos.z - sourcePos.z;
+  const dist = Math.hypot(dx, dy, dz);
+  if (dist < 0.05) return 1.0;
+
+  const invD = 1 / dist;
+  const ux = dx * invD;
+  const uy = dy * invD;
+  const uz = dz * invD;
+
+  // Source velocity projected toward listener (+ = approaching)
+  const vSrcToward = (sourceVel?.x || 0) * ux + (sourceVel?.y || 0) * uy + (sourceVel?.z || 0) * uz;
+  // Listener velocity projected toward source (+ = approaching)
+  const vLisToward = -((listenerVel?.x || 0) * ux + (listenerVel?.y || 0) * uy + (listenerVel?.z || 0) * uz);
+
+  const clampedSrc = Math.max(-220, Math.min(220, vSrcToward));
+  const clampedLis = Math.max(-220, Math.min(220, vLisToward));
+  const ratio = (SPEED_OF_SOUND_MS + clampedLis) / (SPEED_OF_SOUND_MS - clampedSrc);
+  return Math.max(0.55, Math.min(1.85, ratio));
+}
+
 const CATEGORY_GEARBOX_WHINE = {
   kei: 0,
   compact: 0,
@@ -50,6 +81,11 @@ export class SoundEngine {
     this.prevThrottle = 0;
     this.revCutPhase = 0;
     this.brapPhase = 0;
+
+    // 3D vehicle-attached spatialization & Doppler state
+    this.dopplerRatio = 1.0;
+    this.snapDopplerNext = false;
+    this.sourceDistanceM = 6.0;
   }
 
   /**
@@ -103,7 +139,7 @@ export class SoundEngine {
       node.connect(this.workletLowShelf);
       this.workletLowShelf.connect(this.workletPresence);
       this.workletPresence.connect(this.workletGain);
-      this.workletGain.connect(this.compressor);
+      this.workletGain.connect(this.vehicleBus);
 
       this.workletNode = node;
       this.workletReady = true;
@@ -222,11 +258,34 @@ export class SoundEngine {
     this.compressor.connect(this.masterGain);
     this.masterGain.connect(this.ctx.destination);
 
+    // ==================== 3D VEHICLE SPATIAL BUS (ATTACHED TO CAR + AIR ABSORPTION) ====================
+    this.vehicleBus = this.ctx.createGain();
+    this.vehicleBus.gain.value = 1.0;
+
+    // Atmospheric high-frequency air-absorption lowpass (bright up close, warm at long TV-camera distance)
+    this.airAbsorptionFilter = this.ctx.createBiquadFilter();
+    this.airAbsorptionFilter.type = 'lowpass';
+    this.airAbsorptionFilter.frequency.value = 18000;
+    this.airAbsorptionFilter.Q.value = 0.65;
+
+    this.vehiclePanner = this.ctx.createPanner();
+    this.vehiclePanner.panningModel = 'HRTF';
+    this.vehiclePanner.distanceModel = 'inverse';
+    this.vehiclePanner.refDistance = 8.0;
+    this.vehiclePanner.maxDistance = 450;
+    this.vehiclePanner.rolloffFactor = 0.85;
+    this.vehiclePanner.coneInnerAngle = 360;
+    this.vehiclePanner.coneOuterAngle = 360;
+
+    this.vehicleBus.connect(this.airAbsorptionFilter);
+    this.airAbsorptionFilter.connect(this.vehiclePanner);
+    this.vehiclePanner.connect(this.compressor);
+
     // ==================== FALLBACK OSCILLATOR ENGINE BUS ====================
     // Automatically muted to 0 once the physical AudioWorklet finishes initializing
     this.fallbackBusGain = this.ctx.createGain();
     this.fallbackBusGain.gain.value = 1.0;
-    this.fallbackBusGain.connect(this.compressor);
+    this.fallbackBusGain.connect(this.vehicleBus);
 
     this.enginePreGain = this.ctx.createGain();
     this.enginePreGain.gain.value = 0.45;
@@ -330,11 +389,11 @@ export class SoundEngine {
 
     tireSrc.connect(this.tireFilter);
     this.tireFilter.connect(this.tireGain);
-    this.tireGain.connect(this.compressor);
+    this.tireGain.connect(this.vehicleBus);
 
     tireSrc.connect(this.tireFilter2);
     this.tireFilter2.connect(this.tireGain2);
-    this.tireGain2.connect(this.compressor);
+    this.tireGain2.connect(this.vehicleBus);
     tireSrc.start();
 
     // ==================== WIND & AERO RUSH BUS ====================
@@ -402,7 +461,7 @@ export class SoundEngine {
     thumpGain.gain.setValueAtTime(0.22, now);
     thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
     thumpOsc.connect(thumpGain);
-    thumpGain.connect(this.compressor);
+    thumpGain.connect(this.vehicleBus);
     thumpOsc.start(now);
     thumpOsc.stop(now + 0.08);
 
@@ -411,7 +470,7 @@ export class SoundEngine {
       popSrc.buffer = this._noiseBuffer;
       const popFilter = this.ctx.createBiquadFilter();
       popFilter.type = 'bandpass';
-      popFilter.frequency.setValueAtTime(isDownshift ? 540 : 420, now);
+      popFilter.frequency.setValueAtTime((isDownshift ? 540 : 420) * this.dopplerRatio, now);
       popFilter.Q.value = 1.6;
       const popGain = this.ctx.createGain();
       const level = 0.28 * this.profile.exhaustCrack * rpmFrac;
@@ -419,9 +478,93 @@ export class SoundEngine {
       popGain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
       popSrc.connect(popFilter);
       popFilter.connect(popGain);
-      popGain.connect(this.compressor);
+      popGain.connect(this.vehicleBus);
       popSrc.start(now);
       popSrc.stop(now + 0.1);
+    }
+  }
+
+  /**
+   * Positions the 3D sound source on the vehicle, positions the AudioListener at the active camera,
+   * applies distance-dependent atmospheric air absorption, and computes exact radial Doppler shift.
+   */
+  updateSpatial(vehiclePos, vehicleVel, cameraFrame, dt = 1 / 60) {
+    if (!this.initialized || !this.vehiclePanner || !vehiclePos || !cameraFrame) return;
+    const now = this.ctx.currentTime;
+    const camPos = cameraFrame.position;
+    const fwd = cameraFrame.forward;
+    const up = cameraFrame.up;
+
+    // 1. Place sound source on the 3D vehicle
+    if (this.vehiclePanner.positionX) {
+      this.vehiclePanner.positionX.setValueAtTime(vehiclePos.x, now);
+      this.vehiclePanner.positionY.setValueAtTime(vehiclePos.y + 0.65, now);
+      this.vehiclePanner.positionZ.setValueAtTime(vehiclePos.z, now);
+    } else if (typeof this.vehiclePanner.setPosition === 'function') {
+      this.vehiclePanner.setPosition(vehiclePos.x, vehiclePos.y + 0.65, vehiclePos.z);
+    }
+
+    // 2. Place Web Audio Listener at the active camera with matching 3D orientation
+    const listener = this.ctx.listener;
+    if (listener.positionX) {
+      listener.positionX.setValueAtTime(camPos.x, now);
+      listener.positionY.setValueAtTime(camPos.y, now);
+      listener.positionZ.setValueAtTime(camPos.z, now);
+      listener.forwardX.setValueAtTime(fwd.x, now);
+      listener.forwardY.setValueAtTime(fwd.y, now);
+      listener.forwardZ.setValueAtTime(fwd.z, now);
+      listener.upX.setValueAtTime(up.x, now);
+      listener.upY.setValueAtTime(up.y, now);
+      listener.upZ.setValueAtTime(up.z, now);
+    } else if (typeof listener.setPosition === 'function') {
+      listener.setPosition(camPos.x, camPos.y, camPos.z);
+      listener.setOrientation?.(fwd.x, fwd.y, fwd.z, up.x, up.y, up.z);
+    }
+
+    // 3. Distance-based atmospheric high-frequency air absorption
+    const dist = Math.hypot(camPos.x - vehiclePos.x, camPos.y - vehiclePos.y, camPos.z - vehiclePos.z);
+    this.sourceDistanceM = dist;
+    const airCutoff = Math.max(1500, Math.min(18500, 18500 / (1 + Math.max(0, dist - 7) * 0.042)));
+    this.airAbsorptionFilter.frequency.setTargetAtTime(airCutoff, now, 0.03);
+
+    // 4. Radial Doppler pitch multiplier
+    const rawDoppler = computeDopplerRatio(vehiclePos, vehicleVel, camPos, cameraFrame.velocity);
+    if (cameraFrame.didCut) {
+      this.dopplerRatio = rawDoppler;
+      this.snapDopplerNext = true;
+    } else {
+      this.dopplerRatio += (rawDoppler - this.dopplerRatio) * Math.min(1, dt * 24);
+    }
+  }
+
+  /**
+   * Centers the vehicle source directly at the listener with neutral Doppler (used for Garage Rev Test).
+   */
+  resetSpatialToListener() {
+    this.dopplerRatio = 1.0;
+    this.snapDopplerNext = true;
+    this.sourceDistanceM = 4.0;
+    if (!this.initialized || !this.vehiclePanner) return;
+    const now = this.ctx.currentTime;
+    if (this.vehiclePanner.positionX) {
+      this.vehiclePanner.positionX.setValueAtTime(0, now);
+      this.vehiclePanner.positionY.setValueAtTime(0, now);
+      this.vehiclePanner.positionZ.setValueAtTime(-4, now);
+    }
+    const listener = this.ctx.listener;
+    if (listener.positionX) {
+      listener.positionX.setValueAtTime(0, now);
+      listener.positionY.setValueAtTime(0, now);
+      listener.positionZ.setValueAtTime(0, now);
+      listener.forwardX.setValueAtTime(0, now);
+      listener.forwardY.setValueAtTime(0, now);
+      listener.forwardZ.setValueAtTime(-1, now);
+      listener.upX.setValueAtTime(0, now);
+      listener.upY.setValueAtTime(1, now);
+      listener.upZ.setValueAtTime(0, now);
+    }
+    if (this.airAbsorptionFilter) {
+      this.airAbsorptionFilter.frequency.setTargetAtTime(18500, now, 0.02);
     }
   }
 
@@ -445,9 +588,10 @@ export class SoundEngine {
     const boostBar = aspiration === 'NA' ? 0 : (telemetry.boostBar ?? 0);
     const aspirationMode = aspiration === 'TB' ? 1 : aspiration === 'SC' ? 2 : 0;
     const turboSize = turboType === 'low' ? 0 : turboType === 'high' ? 2 : 1;
+    const doppler = this.dopplerRatio || 1.0;
 
     if (this.workletReady && this.workletNode) {
-      // Stream live vehicle telemetry & forced-induction boost state to the 48kHz physical AudioWorklet
+      // Stream live vehicle telemetry, forced-induction boost state & Doppler ratio to the 48kHz physical AudioWorklet
       const gearboxWhineAmt = CATEGORY_GEARBOX_WHINE[this.categoryId] ?? 0.1;
       const fanSuctionAmt = this.categoryId === 'fancar' ? 1.0 : 0.0;
       this.workletNode.port.postMessage({
@@ -463,11 +607,14 @@ export class SoundEngine {
         turboSize,
         boostBar,
         maxBoostBar,
+        dopplerRatio: doppler,
+        snapDoppler: this.snapDopplerNext,
       });
+      this.snapDopplerNext = false;
     } else {
-      // Fallback 4-oscillator synth path
-      const revHz = rpm / 60;
-      const maxAudioHz = 11500;
+      // Fallback 4-oscillator synth path (with Doppler pitch shift!)
+      const revHz = (rpm / 60) * doppler;
+      const maxAudioHz = 13500;
       for (let i = 0; i < 4; i++) {
         const freq = Math.min(maxAudioHz, Math.max(24, revHz * p.orders[i]));
         this.oscs[i].frequency.setTargetAtTime(freq, now, 0.015);
@@ -478,27 +625,27 @@ export class SoundEngine {
       let brapMod = 1.0;
       if (p.rotaryBrap > 0 && rpm < 3400) {
         const idleFactor = 1 - Math.max(0, (rpm - 1100) / 2300);
-        this.brapPhase += dt * (8.5 + (rpm / 1000) * 2.2) * Math.PI * 2;
+        this.brapPhase += dt * (8.5 + (rpm / 1000) * 2.2) * doppler * Math.PI * 2;
         const pulse = 0.5 + 0.5 * Math.sin(this.brapPhase);
         brapMod = 1.0 - p.rotaryBrap * idleFactor * 0.42 * (1 - pulse);
       }
 
       let revCutMod = 1.0;
       if (rpm >= revLimit * 0.992 && throttle > 0.2) {
-        this.revCutPhase += dt * 24 * Math.PI * 2;
+        this.revCutPhase += dt * 24 * doppler * Math.PI * 2;
         revCutMod = Math.sin(this.revCutPhase) > -0.15 ? 1.0 : 0.18;
       }
 
-      const f1 = Math.min(6000, p.formants[0].freqBase + p.formants[0].freqRpm * rpmFrac + throttle * 260);
-      const f2 = Math.min(9500, p.formants[1].freqBase + p.formants[1].freqRpm * rpmFrac + throttle * 450);
+      const f1 = Math.min(7200, (p.formants[0].freqBase + p.formants[0].freqRpm * rpmFrac + throttle * 260) * doppler);
+      const f2 = Math.min(11500, (p.formants[1].freqBase + p.formants[1].freqRpm * rpmFrac + throttle * 450) * doppler);
       this.formant1.frequency.setTargetAtTime(f1, now, 0.025);
       this.formant2.frequency.setTargetAtTime(f2, now, 0.025);
       this.formant1Gain.gain.setTargetAtTime(p.formants[0].gain * (0.45 + 0.75 * throttle), now, 0.03);
       this.formant2Gain.gain.setTargetAtTime(p.formants[1].gain * (0.35 + 0.90 * throttle * (0.5 + 0.5 * rpmFrac)), now, 0.03);
 
-      const bodyCutoff = 320 + rpmFrac * 780 + throttle * 420;
+      const bodyCutoff = Math.min(4800, (320 + rpmFrac * 780 + throttle * 420) * doppler);
       this.bodyFilter.frequency.setTargetAtTime(bodyCutoff, now, 0.03);
-      this.combFilter.frequency.setTargetAtTime(280 + rpmFrac * 1400, now, 0.03);
+      this.combFilter.frequency.setTargetAtTime(Math.min(6000, (280 + rpmFrac * 1400) * doppler), now, 0.03);
       this.combGain.gain.setTargetAtTime((0.03 + 0.14 * throttle) * (0.45 + 0.55 * rpmFrac), now, 0.03);
 
       const engineVol = (0.28 + 0.36 * rpmFrac + 0.38 * throttle) * brapMod * revCutMod;
@@ -511,12 +658,12 @@ export class SoundEngine {
 
       if (aspiration === 'TB') {
         const turboBase = turboSize === 0 ? 2400 : turboSize === 2 ? 1700 : 2000;
-        const turboFreq = turboBase + rpmFrac * 3400 + boostBar * 1250;
+        const turboFreq = Math.min(11500, (turboBase + rpmFrac * 3400 + boostBar * 1250) * doppler);
         const turboLevel = Math.min(0.11, 0.025 + boostBar * 0.042 * (0.4 + 0.6 * throttle));
         this.turboOsc.frequency.setTargetAtTime(turboFreq, now, 0.04);
         this.turboGain.gain.setTargetAtTime(turboLevel, now, 0.05);
       } else if (aspiration === 'SC') {
-        const scFreq = Math.min(6200, Math.max(240, (rpm / 60) * 14.5));
+        const scFreq = Math.min(9500, Math.max(180, (rpm / 60) * 14.5 * doppler));
         const scLevel = Math.min(0.10, (0.02 + 0.065 * throttle) * Math.max(0.3, maxBoostBar / 1.2));
         this.turboOsc.frequency.setTargetAtTime(scFreq, now, 0.015);
         this.turboGain.gain.setTargetAtTime(scLevel, now, 0.025);
@@ -525,24 +672,25 @@ export class SoundEngine {
       }
     }
 
-    // Dual-Band Tire Squeal (dry rubber screech vs wet water spray hiss)
+    // Dual-Band Tire Squeal (attached to vehicleBus + Doppler-shifted!)
     const slipUtil = telemetry.maxSlipUtil || 0;
     const isWet = (weather?.wetness || 0) > 0.35;
     const slipOver = Math.max(0, slipUtil - 0.82);
     const speedFactor = Math.min(1, speedKmh / 35);
     const tireLevel = Math.min(0.30, slipOver * 0.44 * speedFactor);
-    const tireFreq = isWet ? 2400 + Math.min(1200, speedKmh * 5) : 1080 + Math.min(500, slipOver * 420);
+    const tireFreq = Math.min(9000, (isWet ? 2400 + Math.min(1200, speedKmh * 5) : 1080 + Math.min(500, slipOver * 420)) * doppler);
     this.tireFilter.frequency.setTargetAtTime(tireFreq, now, 0.04);
     this.tireFilter.Q.setTargetAtTime(isWet ? 1.4 : 6.4, now, 0.05);
     this.tireGain.gain.setTargetAtTime(Math.max(0.0001, tireLevel), now, 0.03);
 
-    this.tireFilter2.frequency.setTargetAtTime(isWet ? 4200 : tireFreq * 1.92, now, 0.04);
+    this.tireFilter2.frequency.setTargetAtTime(Math.min(11000, (isWet ? 4200 : tireFreq * 1.92) * (isWet ? doppler : 1)), now, 0.04);
     this.tireFilter2.Q.setTargetAtTime(isWet ? 1.2 : 5.2, now, 0.05);
     this.tireGain2.gain.setTargetAtTime(Math.max(0.0001, tireLevel * (isWet ? 0.55 : 0.42)), now, 0.03);
 
-    // Aerodynamic Wind & Road Rush above 50 km/h
+    // Aerodynamic Wind & Road Rush (attenuates gently when viewing from distant trackside TV camera)
+    const distWindAtten = 1 / (1 + Math.max(0, this.sourceDistanceM - 10) * 0.08);
     const windFrac = Math.max(0, (speedKmh - 50) / 280);
-    const windLevel = Math.min(0.24, Math.pow(windFrac, 1.55) * 0.22);
+    const windLevel = Math.min(0.24, Math.pow(windFrac, 1.55) * 0.22 * distWindAtten);
     this.windFilter.frequency.setTargetAtTime(260 + windFrac * 720, now, 0.05);
     this.windGain.gain.setTargetAtTime(Math.max(0.0001, windLevel), now, 0.05);
   }
