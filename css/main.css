@@ -38,11 +38,14 @@ html,
 body {
   width: 100%;
   height: 100%;
+  height: 100dvh;
   overflow: hidden;
+  overscroll-behavior: none;
   background: var(--bg-dark);
   color: var(--text-primary);
   font-family: var(--font-body);
   -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
   user-select: none;
 }
 
@@ -198,4 +201,78 @@ body {
 }
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.38);
+}
+
+/* Mobile Portrait -> Landscape Rotation Prompt Overlay */
+.mobile-rotate-overlay {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 950;
+  background: rgba(5, 8, 15, 0.94);
+  backdrop-filter: blur(12px);
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.mobile-rotate-overlay.dismissed {
+  display: none !important;
+}
+
+@media (pointer: coarse) and (orientation: portrait), (max-width: 540px) and (orientation: portrait) {
+  .mobile-rotate-overlay {
+    display: flex;
+  }
+}
+
+.rotate-card {
+  max-width: 380px;
+  width: 100%;
+  padding: 26px 22px;
+  background: rgba(14, 20, 32, 0.96);
+  border: 1px solid rgba(56, 214, 255, 0.45);
+  border-radius: var(--radius-md);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.7);
+}
+
+.rotate-phone-icon {
+  font-size: 2.6rem;
+  line-height: 1;
+  animation: rotate-phone-hint 2.2s ease-in-out infinite;
+}
+
+@keyframes rotate-phone-hint {
+  0%, 15% { transform: rotate(0deg); }
+  45%, 70% { transform: rotate(-90deg); }
+  100% { transform: rotate(0deg); }
+}
+
+.rotate-title {
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+
+.rotate-desc {
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+  line-height: 1.55;
+}
+
+.rotate-actions {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  gap: 8px;
+}
+
+.rotate-actions .gt-btn-sm {
+  width: 100%;
+  padding: 11px 16px;
 }

@@ -1,5 +1,6 @@
 import http from 'node:http';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { exec } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -72,6 +73,20 @@ function openDefaultBrowser(url) {
   }
 }
 
+function getLanIpv4Addresses() {
+  const ifaces = os.networkInterfaces();
+  const ips = [];
+  for (const [name, list] of Object.entries(ifaces)) {
+    if (!list) continue;
+    for (const info of list) {
+      if (info.family === 'IPv4' && !info.internal && !info.address.startsWith('169.254.')) {
+        ips.push({ name, address: info.address });
+      }
+    }
+  }
+  return ips;
+}
+
 function listenWithFallback(port, maxAttempts = 20) {
   const server = createServer();
 
@@ -85,18 +100,27 @@ function listenWithFallback(port, maxAttempts = 20) {
   });
 
   server.once('listening', () => {
-    const url = `http://localhost:${port}/`;
+    const localUrl = `http://localhost:${port}/`;
+    const lanIps = getLanIpv4Addresses();
     console.log('====================================================');
-    console.log('  Universal Racing 2 Local Server');
-    console.log(`  URL : ${url}`);
+    console.log('  Universal Racing 2 Local Server (LAN Ready)');
+    console.log(`  PC (Local) : ${localUrl}`);
+    if (lanIps.length > 0) {
+      for (const ip of lanIps) {
+        console.log(`  Mobile LAN : http://${ip.address}:${port}/  (${ip.name})`);
+      }
+    } else {
+      console.log('  Mobile LAN : LAN IPv4 address not detected');
+    }
     console.log('  終了するにはこのウィンドウを閉じるか Ctrl+C を押してください');
     console.log('====================================================');
     if (SHOULD_OPEN) {
-      openDefaultBrowser(url);
+      openDefaultBrowser(localUrl);
     }
   });
 
-  server.listen(port, '127.0.0.1');
+  // Bind 0.0.0.0 so smartphones/tablets on the same Wi-Fi/LAN can connect directly
+  server.listen(port, '0.0.0.0');
 }
 
 listenWithFallback(BASE_PORT);

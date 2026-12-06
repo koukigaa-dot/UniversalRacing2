@@ -30,7 +30,7 @@ class GameApp {
       onStartSession: () => this.startDrivingSession(),
       onRestartSession: () => this.restartDrivingSession(),
       onReturnTitle: () => this.returnToTitle(),
-      onPreviewEngineRev: (engineId, revLimit) => this.startGarageRevPreview(engineId, revLimit),
+      onPreviewEngineRev: (engineId, revLimit, setupSnap) => this.startGarageRevPreview(engineId, revLimit, setupSnap),
     });
 
     this.lastTime = performance.now();
@@ -55,12 +55,26 @@ class GameApp {
     window.addEventListener('keydown', unlockOnce, { passive: true });
 
     const btnMute = document.getElementById('btn-hud-mute');
-    if (btnMute) {
-      btnMute.addEventListener('click', () => {
-        this.sound.unlock();
-        const isMuted = this.sound.toggleMute();
+    const mobMute = document.getElementById('mob-act-mute');
+    const handleMuteToggle = () => {
+      this.sound.unlock();
+      const isMuted = this.sound.toggleMute();
+      if (btnMute) {
         btnMute.classList.toggle('muted', isMuted);
         btnMute.textContent = isMuted ? '🔇 MUTE' : '🔊 SOUND';
+      }
+      if (mobMute) {
+        mobMute.textContent = isMuted ? '🔇' : '🔊';
+      }
+    };
+    if (btnMute) {
+      btnMute.addEventListener('click', handleMuteToggle);
+    }
+    if (mobMute) {
+      mobMute.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        handleMuteToggle();
       });
     }
   }
@@ -326,8 +340,12 @@ class GameApp {
     const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
     this.lastTime = now;
 
+    // Poll connected Gamepad every frame (enables live controller rebind capture & pause button even in menus!)
+    const activeGamepad = this.input.pollGamepad();
+
     if (this.state.screen === 'driving' && !this.state.isPaused()) {
-      this.input.update(dt);
+      this.input.update(dt, activeGamepad);
+      this.ui.mobileControls?.updateVisuals();
       const telemetry = this.vehicle.update(dt, this.input.getDrivingInput());
 
       // Detect gear shifts (both MT & AT) for shift clunk + high-RPM exhaust pop
