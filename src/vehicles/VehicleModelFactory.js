@@ -85,6 +85,15 @@ export const VEHICLE_VISUAL_SPECS = {
     chaseDist: 6.3,
     chaseHeight: 2.0,
   },
+  fancar: {
+    wheelRadius: 0.34,
+    frontTireWidth: 0.32,
+    rearTireWidth: 0.42,
+    hoodCam: [0, 1.06, -0.06], // Fighter-jet canopy top cam
+    bumperCam: [0, 0.36, 2.78],
+    chaseDist: 6.45,
+    chaseHeight: 1.95,
+  },
 };
 
 export function getVehicleVisualSpec(categoryId) {
@@ -158,8 +167,8 @@ function addExhausts(group, positionsX, y, z, mats, radius = 0.045) {
 }
 
 /**
- * Builds a complete procedural 3D body for any of the 9 vehicle categories.
- * Returns { group, bodyMaterial, brakeLightMaterial }.
+ * Builds a complete procedural 3D body for any of the 10 vehicle categories.
+ * Returns { group, bodyMaterial, brakeLightMaterial, fanRotor }.
  */
 export function buildVehicleBody(categoryId, bodyColorHex) {
   const group = new THREE.Group();
@@ -212,6 +221,7 @@ export function buildVehicleBody(categoryId, bodyColorHex) {
     brakeLight: brakeLightMat,
   };
 
+  let fanRotor = null;
   switch (categoryId) {
     case 'kei':
       buildKeiCar(group, mats);
@@ -240,12 +250,15 @@ export function buildVehicleBody(categoryId, bodyColorHex) {
     case 'formula':
       buildFormula(group, mats);
       break;
+    case 'fancar':
+      fanRotor = buildFanCar(group, mats);
+      break;
     default:
       buildSportsCar(group, mats);
       break;
   }
 
-  return { group, bodyMaterial: bodyMat, brakeLightMaterial: brakeLightMat };
+  return { group, bodyMaterial: bodyMat, brakeLightMaterial: brakeLightMat, fanRotor };
 }
 
 /* ==================== 1. KEI CAR (軽自動車) ==================== */
@@ -846,4 +859,246 @@ function buildFormula(g, m) {
     addBox(g, 0.62, 0.025, 0.045, s * 0.52, 0.42, rearZ - 0.10, armMat, 0, s * 0.14, 0);
     addBox(g, 0.64, 0.028, 0.05, s * 0.52, 0.25, rearZ, armMat);
   }
+}
+
+/* ==================== 10. X2014 FAN CAR (Red Bull X2014 Fan Car Style) ==================== */
+function buildFanCar(g, m) {
+  // Futuristic ground-effect prototype (~5.1m long, 2.08m wide, enclosed wheel pods, jet canopy, active rear suction fan)
+  const accentRed = new THREE.MeshStandardMaterial({
+    color: 0xd91c34,
+    metalness: 0.45,
+    roughness: 0.28,
+  });
+  const accentGold = new THREE.MeshStandardMaterial({
+    color: 0xf4c41c,
+    metalness: 0.55,
+    roughness: 0.26,
+  });
+  const fanTitanium = new THREE.MeshStandardMaterial({
+    color: 0xaab7c8,
+    metalness: 0.88,
+    roughness: 0.22,
+  });
+  const fanDuctMat = new THREE.MeshStandardMaterial({
+    color: 0x090b10,
+    metalness: 0.25,
+    roughness: 0.85,
+  });
+  const fanRingGlow = new THREE.MeshStandardMaterial({
+    color: 0x26b4ff,
+    emissive: 0x1aa4ff,
+    emissiveIntensity: 0.9,
+    roughness: 0.2,
+  });
+
+  // 1. Sealed carbon Venturi ground-effect underfloor + side skirts
+  addBox(g, 1.56, 0.06, 3.85, 0, 0.13, -0.18, m.carbon);
+  for (const s of [-1, 1]) {
+    addBox(g, 0.06, 0.11, 2.85, s * 0.80, 0.15, -0.18, m.carbon); // Venturi seal skirts
+    addBox(g, 0.04, 0.03, 2.75, s * 0.82, 0.22, -0.18, accentRed); // Red racing side pin-stripe
+  }
+
+  // 2. Sculpted needle-nose central monocoque fuselage & rear fan cowling
+  const fuselage = new THREE.Mesh(
+    extrudeSideProfile(
+      [
+        [-2.36, 0.16],
+        [2.56, 0.18],
+        [2.60, 0.30],
+        [1.92, 0.54],
+        [1.06, 0.68],
+        [0.44, 0.94],
+        [-0.56, 0.94],
+        [-1.38, 0.86],
+        [-2.32, 0.72],
+        [-2.38, 0.42],
+      ],
+      0.66,
+      0.045
+    ),
+    m.body
+  );
+  fuselage.castShadow = true;
+  fuselage.receiveShadow = true;
+  g.add(fuselage);
+
+  // Gold & Red nose spear accent
+  addBox(g, 0.34, 0.04, 0.82, 0, 0.37, 2.08, accentGold, 0.25, 0, 0);
+  addBox(g, 0.46, 0.04, 0.52, 0, 0.50, 1.48, accentRed, 0.17, 0, 0);
+
+  // 3. Fighter-jet enclosed bubble teardrop canopy
+  const canopy = new THREE.Mesh(
+    extrudeSideProfile(
+      [
+        [-0.64, 0.66],
+        [1.12, 0.62],
+        [0.54, 0.98],
+        [-0.42, 0.97],
+      ],
+      0.70,
+      0.045
+    ),
+    m.glass
+  );
+  canopy.castShadow = true;
+  g.add(canopy);
+
+  // Sleek roof air intake scoop + sweeping dorsal shark fin
+  addBox(g, 0.24, 0.12, 0.36, 0, 0.98, -0.58, m.carbon);
+  const sharkFin = new THREE.Mesh(
+    extrudeSideProfile(
+      [
+        [-2.28, 0.70],
+        [-0.56, 0.74],
+        [-0.62, 1.04],
+        [-2.24, 0.98],
+      ],
+      0.055,
+      0.005
+    ),
+    m.body
+  );
+  sharkFin.castShadow = true;
+  g.add(sharkFin);
+  addBox(g, 0.06, 0.06, 1.56, 0, 0.99, -1.42, accentRed, 0.03, 0, 0);
+
+  // 4. Sculpted waist sidepods with deep undercut radiator inlets
+  for (const s of [-1, 1]) {
+    const sidepod = new THREE.Mesh(
+      extrudeSideProfile(
+        [
+          [-1.30, 0.18],
+          [0.54, 0.20],
+          [0.44, 0.56],
+          [-0.24, 0.62],
+          [-1.26, 0.58],
+        ],
+        0.44,
+        0.04
+      ),
+      m.body
+    );
+    sidepod.position.x = s * 0.56;
+    sidepod.castShadow = true;
+    sidepod.receiveShadow = true;
+    g.add(sidepod);
+    addBox(g, 0.36, 0.28, 0.10, s * 0.56, 0.38, 0.52, m.carbon); // sidepod intake mouth
+  }
+
+  // 5. Iconic Fully-Faired Front & Rear Wheel Pods (leaves clean outer wheel face cutaway)
+  const frontZ = 1.56;
+  const rearZ = -1.56;
+  for (const s of [-1, 1]) {
+    // Front wheel aerodynamic cowl pod (arched over top + tapered nose & trailing wake cone)
+    const frontPod = new THREE.Mesh(
+      extrudeSideProfile(
+        [
+          [frontZ - 0.52, 0.20],
+          [frontZ + 0.68, 0.18],
+          [frontZ + 0.54, 0.52],
+          [frontZ + 0.14, 0.76],
+          [frontZ - 0.24, 0.74],
+          [frontZ - 0.56, 0.44],
+        ],
+        0.40,
+        0.035
+      ),
+      m.body
+    );
+    frontPod.position.x = s * 0.90;
+    frontPod.castShadow = true;
+    frontPod.receiveShadow = true;
+    g.add(frontPod);
+
+    // Front wheel pod aero bridge arm + LED daytime running blade
+    addBox(g, 0.56, 0.07, 0.30, s * 0.56, 0.34, frontZ, m.carbon, 0.06, s * 0.10, 0);
+    addBox(g, 0.14, 0.07, 0.08, s * 0.90, 0.46, frontZ + 0.56, m.headlight, 0, 0, 0, false);
+
+    // Rear wheel sculpted fairing pod merging smoothly into rear wing endplate & diffuser
+    const rearPod = new THREE.Mesh(
+      extrudeSideProfile(
+        [
+          [-2.34, 0.18],
+          [rearZ + 0.64, 0.20],
+          [rearZ + 0.42, 0.68],
+          [rearZ + 0.02, 0.80],
+          [-1.92, 0.76],
+          [-2.34, 0.58],
+        ],
+        0.48,
+        0.04
+      ),
+      m.body
+    );
+    rearPod.position.x = s * 0.91;
+    rearPod.castShadow = true;
+    rearPod.receiveShadow = true;
+    g.add(rearPod);
+
+    // Red accent stripe along top of each rear pod
+    addBox(g, 0.12, 0.03, 0.92, s * 0.91, 0.79, rearZ - 0.18, accentRed, -0.05, 0, 0);
+  }
+
+  // 6. Low Twin-Element Swept Front Wing
+  addBox(g, 2.08, 0.045, 0.34, 0, 0.15, 2.42, m.carbon, 0.05, 0, 0);
+  addBox(g, 1.92, 0.038, 0.20, 0, 0.23, 2.28, accentRed, 0.16, 0, 0);
+  for (const s of [-1, 1]) {
+    addBox(g, 0.04, 0.24, 0.50, s * 1.04, 0.24, 2.34, m.carbon);
+    addBox(g, 0.05, 0.18, 0.22, s * 0.18, 0.22, 2.34, m.carbon);
+  }
+
+  // 7. Wide Low Twin-Element Rear Wing + Integrated Outer Endplates + Twin Vertical LED Tail Blades
+  addBox(g, 2.06, 0.055, 0.38, 0, 0.92, -2.30, m.carbon, 0.10, 0, 0);
+  addBox(g, 2.06, 0.045, 0.22, 0, 1.01, -2.38, m.body, 0.22, 0, 0);
+  for (const s of [-1, 1]) {
+    addBox(g, 0.045, 0.62, 0.58, s * 1.04, 0.74, -2.26, m.carbon);
+    addBox(g, 0.06, 0.32, 0.07, s * 0.88, 0.56, -2.36, m.brakeLight, 0, 0, 0, false); // Twin vertical LED brake blades
+  }
+
+  // 8. SIGNATURE ACTIVE REAR SUCTION FAN TURBINE (Spins dynamically with engine RPM!)
+  const fanZ = -2.37;
+  const fanY = 0.44;
+  // Deep dark fan duct interior
+  addCyl(g, 0.30, 0.30, 0.26, 24, 0, fanY, fanZ + 0.08, fanDuctMat, Math.PI / 2, 0, 0);
+  // Outer titanium-carbon cylindrical fan shroud ring
+  const shroud = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.042, 12, 28), m.carbon);
+  shroud.position.set(0, fanY, fanZ);
+  shroud.castShadow = true;
+  g.add(shroud);
+  // Subtle inner metallic rim highlight
+  const innerRim = new THREE.Mesh(new THREE.TorusGeometry(0.285, 0.012, 8, 24), fanRingGlow);
+  innerRim.position.set(0, fanY, fanZ - 0.02);
+  g.add(innerRim);
+
+  // Spinning 10-blade fan rotor group
+  const fanRotor = new THREE.Group();
+  fanRotor.position.set(0, fanY, fanZ - 0.01);
+
+  // Central aerodynamic spinner cone
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.09, 0.14, 16), fanTitanium);
+  hub.rotation.x = Math.PI / 2;
+  fanRotor.add(hub);
+
+  const bladeCount = 10;
+  for (let i = 0; i < bladeCount; i++) {
+    const angle = (i / bladeCount) * Math.PI * 2;
+    const bladeHolder = new THREE.Group();
+    bladeHolder.rotation.z = angle;
+
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.22, 0.016), fanTitanium);
+    blade.position.set(0, 0.165, 0);
+    blade.rotation.y = 0.48; // realistic axial-fan blade pitch angle
+    bladeHolder.add(blade);
+    fanRotor.add(bladeHolder);
+  }
+  g.add(fanRotor);
+
+  // Venturi diffuser channels flanking the central suction fan
+  for (const s of [-1, 1]) {
+    addBox(g, 0.44, 0.20, 0.30, s * 0.56, 0.22, -2.28, m.carbon);
+    addBox(g, 0.03, 0.18, 0.32, s * 0.46, 0.21, -2.32, m.carbon);
+    addBox(g, 0.03, 0.18, 0.32, s * 0.68, 0.21, -2.32, m.carbon);
+  }
+
+  return fanRotor;
 }

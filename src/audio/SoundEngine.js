@@ -1,25 +1,50 @@
 import { getEngineSoundProfile } from './EngineSoundProfiles.js';
 
+const CATEGORY_GEARBOX_WHINE = {
+  kei: 0,
+  compact: 0,
+  sedan: 0,
+  suv: 0,
+  coupe: 0.05,
+  sports: 0.10,
+  gt3: 0.48,
+  prototype: 0.62,
+  formula: 0.56,
+  fancar: 0.65,
+};
+
 /**
  * Real-Time Web Audio API Motorsport Sound Synthesizer
- * - 4-oscillator firing-order harmonic engine core using custom Fourier PeriodicWaves
- * - Dedicated tuning for V10 high-frequency metallic howl, V12 dual-bank symphony,
- *   and 4-Rotor (787B) peripheral-port idle brap + banshee wail
- * - Exhaust formant filters, load-reactive waveshaper, combustion noise, turbo whine,
- *   rev-limiter sputter, gear shift clunk/backfire pop, tire squeal (dry/wet), and wind rush
+ * - Primary engine core: 48kHz AudioWorklet Physical Modeling Combustion & Exhaust Waveguide Processor
+ *   (discrete per-cylinder 720° firing pulses, uneven V8/Boxer/I3 cadence, dual-bank exhaust headers,
+ *    intake plenum bark, hot-exhaust overrun burble/pops, ignition-cut rev limiter, turbo spool + BOV flutter,
+ *    straight-cut sequential gearbox whine, and X2014 active rear suction fan turbine)
+ * - Automatic seamless fallback to 4-oscillator PeriodicWave synthesizer if AudioWorklet is unavailable (e.g. file://)
+ * - Independent Tire Squeal (dry rubber screech / wet spray) and Aerodynamic Wind Rush buses
  */
 export class SoundEngine {
   constructor() {
     this.ctx = null;
     this.initialized = false;
     this.muted = false;
-    this.masterVolume = 0.42;
-    this.active = false; // ramps smoothly down when paused / on menus
+    this.masterVolume = 0.46;
+    this.active = false;
 
     this.engineTypeId = 'V8';
+    this.categoryId = 'sports';
+    this.aspiration = 'NA';
+    this.turboType = 'mid';
+    this.maxBoostBar = 0;
     this.profile = getEngineSoundProfile(this.engineTypeId);
     this.waves = {};
 
+    // AudioWorklet physical synthesizer state
+    this.workletReady = false;
+    this.workletLoading = false;
+    this.workletNode = null;
+    this.workletGain = null;
+
+    // Fallback oscillator engine bus
     this.oscs = [];
     this.oscGains = [];
     this.prevThrottle = 0;
@@ -38,10 +63,71 @@ export class SoundEngine {
       this._buildGraph();
       this.initialized = true;
       this.setEngineType(this.engineTypeId);
+      this._initPhysicalWorklet();
     }
     if (this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
+  }
+
+  async _initPhysicalWorklet() {
+    if (this.workletReady || this.workletLoading || !this.ctx || !this.ctx.audioWorklet) {
+      return;
+    }
+    this.workletLoading = true;
+    try {
+      const moduleUrl = new URL('./EngineWorkletProcessor.js', import.meta.url);
+      await this.ctx.audioWorklet.addModule(moduleUrl);
+
+      const node = new AudioWorkletNode(this.ctx, 'engine-physical-processor', {
+        numberOfInputs: 0,
+        numberOfOutputs: 1,
+        outputChannelCount: [2],
+      });
+
+      // Subtle mastering presence & warm cab low-shelf on physical engine bus
+      this.workletLowShelf = this.ctx.createBiquadFilter();
+      this.workletLowShelf.type = 'lowshelf';
+      this.workletLowShelf.frequency.value = 145;
+      this.workletLowShelf.gain.value = 3.0;
+
+      this.workletPresence = this.ctx.createBiquadFilter();
+      this.workletPresence.type = 'peaking';
+      this.workletPresence.frequency.value = 2200;
+      this.workletPresence.Q.value = 0.85;
+      this.workletPresence.gain.value = 2.2;
+
+      this.workletGain = this.ctx.createGain();
+      this.workletGain.gain.value = 0.0001;
+
+      node.connect(this.workletLowShelf);
+      this.workletLowShelf.connect(this.workletPresence);
+      this.workletPresence.connect(this.workletGain);
+      this.workletGain.connect(this.compressor);
+
+      this.workletNode = node;
+      this.workletReady = true;
+
+      // Sync active engine profile immediately and crossfade smoothly from fallback synth to physical AudioWorklet
+      this._postWorkletProfile();
+      const now = this.ctx.currentTime;
+      this.workletGain.gain.setTargetAtTime(1.05, now, 0.05);
+      if (this.fallbackBusGain) {
+        this.fallbackBusGain.gain.setTargetAtTime(0.0001, now, 0.05);
+      }
+    } catch (err) {
+      console.warn('[SoundEngine] AudioWorklet unavailable, using fallback oscillator synth:', err?.message || err);
+    } finally {
+      this.workletLoading = false;
+    }
+  }
+
+  _postWorkletProfile() {
+    if (!this.workletReady || !this.workletNode) return;
+    this.workletNode.port.postMessage({
+      type: 'profile',
+      profile: this.profile,
+    });
   }
 
   setMuted(muted) {
@@ -57,6 +143,16 @@ export class SoundEngine {
   setActive(active) {
     this.active = Boolean(active);
     this._syncMasterGain();
+  }
+
+  setVehicleCategory(categoryId) {
+    this.categoryId = categoryId || 'sports';
+  }
+
+  setAspiration(aspiration = 'NA', turboType = 'mid', maxBoostBar = 0) {
+    this.aspiration = aspiration || 'NA';
+    this.turboType = turboType || 'mid';
+    this.maxBoostBar = this.aspiration === 'NA' ? 0 : Math.max(0, Number(maxBoostBar) || 0);
   }
 
   _syncMasterGain() {
@@ -82,13 +178,9 @@ export class SoundEngine {
       boxer_rumble: makeWave([1.0, 0.85, 0.35, 0.28, 0.12, 0.08]),
       v8_muscle: makeWave([1.0, 0.78, 0.56, 0.36, 0.26, 0.14, 0.09]),
       metallic_scream: makeWave([0.9, 0.82, 0.65, 0.48, 0.36, 0.24, 0.18, 0.12, 0.08]),
-      // V10: Piercing metallic high-frequency overtone emphasis
       v10_scream: makeWave([0.85, 0.95, 0.78, 0.52, 0.44, 0.28, 0.22, 0.15, 0.11, 0.07]),
-      // V12: Pure operatic high-symmetry harmonic spectrum
       v12_symphony: makeWave([1.0, 0.84, 0.58, 0.34, 0.20, 0.12, 0.07, 0.04]),
-      // 2-Rotor: Narrow sharp exhaust port blowdown
       rotary_pulse: makeWave([0.75, 0.92, 0.85, 0.70, 0.55, 0.42, 0.32, 0.24, 0.18, 0.12]),
-      // 4-Rotor (787B 26B): Razor-sharp peripheral-port apex harmonic comb!
       rotary_4r_banshee: makeWave([0.65, 1.0, 0.92, 0.86, 0.68, 0.58, 0.46, 0.36, 0.28, 0.22, 0.16, 0.12, 0.08]),
     };
   }
@@ -98,7 +190,6 @@ export class SoundEngine {
     const curve = new Float32Array(samples);
     for (let i = 0; i < samples; i++) {
       const x = (i * 2) / samples - 1;
-      // Asymmetric warm exhaust saturation (adds even-order harmonic richness)
       curve[i] = Math.tanh((x + 0.08 * x * x) * amount);
     }
     return curve;
@@ -120,10 +211,10 @@ export class SoundEngine {
 
     // Master output chain: Compressor -> MasterGain -> Destination
     this.compressor = this.ctx.createDynamicsCompressor();
-    this.compressor.threshold.value = -10;
+    this.compressor.threshold.value = -9;
     this.compressor.knee.value = 14;
-    this.compressor.ratio.value = 4.5;
-    this.compressor.attack.value = 0.004;
+    this.compressor.ratio.value = 4.2;
+    this.compressor.attack.value = 0.003;
     this.compressor.release.value = 0.08;
 
     this.masterGain = this.ctx.createGain();
@@ -131,11 +222,15 @@ export class SoundEngine {
     this.compressor.connect(this.masterGain);
     this.masterGain.connect(this.ctx.destination);
 
-    // ==================== ENGINE BUS ====================
+    // ==================== FALLBACK OSCILLATOR ENGINE BUS ====================
+    // Automatically muted to 0 once the physical AudioWorklet finishes initializing
+    this.fallbackBusGain = this.ctx.createGain();
+    this.fallbackBusGain.gain.value = 1.0;
+    this.fallbackBusGain.connect(this.compressor);
+
     this.enginePreGain = this.ctx.createGain();
     this.enginePreGain.gain.value = 0.45;
 
-    // 4 Firing-Order Oscillators
     this.oscs = [];
     this.oscGains = [];
     for (let i = 0; i < 4; i++) {
@@ -150,7 +245,6 @@ export class SoundEngine {
       this.oscGains.push(g);
     }
 
-    // Combustion & Exhaust Air Grit Noise Layer
     const combNoise = this.ctx.createBufferSource();
     combNoise.buffer = noiseBuffer;
     combNoise.loop = true;
@@ -165,13 +259,11 @@ export class SoundEngine {
     this.combGain.connect(this.enginePreGain);
     combNoise.start();
 
-    // Exhaust Saturation Waveshaper
     this.shaper = this.ctx.createWaveShaper();
     this.shaper.curve = this._makeSaturationCurve(2.8);
     this.shaper.oversample = '2x';
     this.enginePreGain.connect(this.shaper);
 
-    // Parallel Exhaust Shaping: Low Body + Dual Resonant Manifold Formants
     this.bodyFilter = this.ctx.createBiquadFilter();
     this.bodyFilter.type = 'lowpass';
     this.bodyFilter.frequency.value = 550;
@@ -208,19 +300,18 @@ export class SoundEngine {
     this.formant2.connect(this.formant2Gain);
     this.formant2Gain.connect(this.engineOutGain);
 
-    this.engineOutGain.connect(this.compressor);
+    this.engineOutGain.connect(this.fallbackBusGain);
 
-    // Turbocharger / Induction Whine Oscillator (for W16, W24, F4, etc.)
     this.turboOsc = this.ctx.createOscillator();
     this.turboOsc.type = 'sine';
     this.turboOsc.frequency.value = 2000;
     this.turboGain = this.ctx.createGain();
     this.turboGain.gain.value = 0.0001;
     this.turboOsc.connect(this.turboGain);
-    this.turboGain.connect(this.compressor);
+    this.turboGain.connect(this.fallbackBusGain);
     this.turboOsc.start();
 
-    // ==================== TIRE SQUEAL BUS ====================
+    // ==================== TIRE SQUEAL BUS (DUAL-BAND RUBBER SCREECH / WET SPRAY) ====================
     const tireSrc = this.ctx.createBufferSource();
     tireSrc.buffer = noiseBuffer;
     tireSrc.loop = true;
@@ -228,11 +319,22 @@ export class SoundEngine {
     this.tireFilter.type = 'bandpass';
     this.tireFilter.frequency.value = 1280;
     this.tireFilter.Q.value = 5.5;
+    this.tireFilter2 = this.ctx.createBiquadFilter();
+    this.tireFilter2.type = 'bandpass';
+    this.tireFilter2.frequency.value = 2350;
+    this.tireFilter2.Q.value = 4.2;
     this.tireGain = this.ctx.createGain();
     this.tireGain.gain.value = 0.0001;
+    this.tireGain2 = this.ctx.createGain();
+    this.tireGain2.gain.value = 0.0001;
+
     tireSrc.connect(this.tireFilter);
     this.tireFilter.connect(this.tireGain);
     this.tireGain.connect(this.compressor);
+
+    tireSrc.connect(this.tireFilter2);
+    this.tireFilter2.connect(this.tireGain2);
+    this.tireGain2.connect(this.compressor);
     tireSrc.start();
 
     // ==================== WIND & AERO RUSH BUS ====================
@@ -258,15 +360,18 @@ export class SoundEngine {
     this.profile = getEngineSoundProfile(engineTypeId);
 
     if (!this.initialized) return;
+
+    // Update physical AudioWorklet engine profile
+    this._postWorkletProfile();
+
+    // Keep fallback oscillator bus synchronized too
     const wave = this.waves[this.profile.waveType] || this.waves.piston_raspy;
     const now = this.ctx.currentTime;
-
     for (let i = 0; i < 4; i++) {
       this.oscs[i].setPeriodicWave(wave);
       this.oscs[i].detune.setValueAtTime(this.profile.detuneCents[i] || 0, now);
       this.oscGains[i].gain.setTargetAtTime(this.profile.gains[i] || 0.2, now, 0.03);
     }
-
     this.shaper.curve = this._makeSaturationCurve(this.profile.drive || 2.8);
     this.formant1.Q.setTargetAtTime(this.profile.formants[0].q, now, 0.04);
     this.formant2.Q.setTargetAtTime(this.profile.formants[1].q, now, 0.04);
@@ -277,9 +382,18 @@ export class SoundEngine {
    */
   triggerShiftSound(rpmFrac = 0.7, isDownshift = false) {
     if (!this.initialized || this.muted || !this.active) return;
-    const now = this.ctx.currentTime;
 
-    // 1. Mechanical sequential gearbox clunk (short pitched thump)
+    if (this.workletReady && this.workletNode) {
+      // Inject directly into the physical exhaust waveguide so shift bangs resonate inside the exhaust pipe!
+      this.workletNode.port.postMessage({
+        type: 'shift',
+        rpmFrac,
+        isDownshift,
+      });
+      return;
+    }
+
+    const now = this.ctx.currentTime;
     const thumpOsc = this.ctx.createOscillator();
     const thumpGain = this.ctx.createGain();
     thumpOsc.type = 'triangle';
@@ -292,7 +406,6 @@ export class SoundEngine {
     thumpOsc.start(now);
     thumpOsc.stop(now + 0.08);
 
-    // 2. High-RPM exhaust pop / crackle
     if (rpmFrac > 0.55 && this.profile.exhaustCrack > 0.2) {
       const popSrc = this.ctx.createBufferSource();
       popSrc.buffer = this._noiseBuffer;
@@ -325,81 +438,109 @@ export class SoundEngine {
     const rpmFrac = Math.max(0, Math.min(1.05, (rpm - 900) / (revLimit - 900)));
     const throttle = Math.max(0, Math.min(1, telemetry.throttle || 0));
     const speedKmh = telemetry.speedKmh || 0;
+    const gear = telemetry.gear ?? 1;
+    const aspiration = telemetry.aspiration || this.aspiration || 'NA';
+    const turboType = telemetry.turboType || this.turboType || 'mid';
+    const maxBoostBar = aspiration === 'NA' ? 0 : (telemetry.maxBoostBar ?? this.maxBoostBar ?? 0);
+    const boostBar = aspiration === 'NA' ? 0 : (telemetry.boostBar ?? 0);
+    const aspirationMode = aspiration === 'TB' ? 1 : aspiration === 'SC' ? 2 : 0;
+    const turboSize = turboType === 'low' ? 0 : turboType === 'high' ? 2 : 1;
 
-    // 1. Update 4 firing-order oscillators (clamped safely below Nyquist)
-    const revHz = rpm / 60;
-    const maxAudioHz = 11500;
-    for (let i = 0; i < 4; i++) {
-      const freq = Math.min(maxAudioHz, Math.max(24, revHz * p.orders[i]));
-      this.oscs[i].frequency.setTargetAtTime(freq, now, 0.015);
-
-      // Upper harmonics swell dynamically with throttle load & high RPM (makes V10/V12/4R howl under load!)
-      const harmonicBoost = i >= 2 ? 0.55 + 0.65 * throttle * (0.4 + 0.6 * rpmFrac) : 0.78 + 0.35 * throttle;
-      this.oscGains[i].gain.setTargetAtTime(p.gains[i] * harmonicBoost, now, 0.025);
-    }
-
-    // 2. Rotary peripheral-port idle "brap-brap-brap" pulse (strongest on R4 787B & R2 13B under 3200 rpm!)
-    let brapMod = 1.0;
-    if (p.rotaryBrap > 0 && rpm < 3400) {
-      const idleFactor = 1 - Math.max(0, (rpm - 1100) / 2300);
-      this.brapPhase += dt * (8.5 + (rpm / 1000) * 2.2) * Math.PI * 2;
-      const pulse = 0.5 + 0.5 * Math.sin(this.brapPhase);
-      brapMod = 1.0 - p.rotaryBrap * idleFactor * 0.42 * (1 - pulse);
-    }
-
-    // 3. Rev-limiter fuel-cut stutter near redline
-    let revCutMod = 1.0;
-    if (rpm >= revLimit * 0.992 && throttle > 0.2) {
-      this.revCutPhase += dt * 24 * Math.PI * 2;
-      revCutMod = Math.sin(this.revCutPhase) > -0.15 ? 1.0 : 0.18;
-    }
-
-    // 4. Exhaust formant filters sweep upward with RPM & open up with throttle
-    const f1 = Math.min(6000, p.formants[0].freqBase + p.formants[0].freqRpm * rpmFrac + throttle * 260);
-    const f2 = Math.min(9500, p.formants[1].freqBase + p.formants[1].freqRpm * rpmFrac + throttle * 450);
-    this.formant1.frequency.setTargetAtTime(f1, now, 0.025);
-    this.formant2.frequency.setTargetAtTime(f2, now, 0.025);
-    this.formant1Gain.gain.setTargetAtTime(p.formants[0].gain * (0.45 + 0.75 * throttle), now, 0.03);
-    this.formant2Gain.gain.setTargetAtTime(p.formants[1].gain * (0.35 + 0.90 * throttle * (0.5 + 0.5 * rpmFrac)), now, 0.03);
-
-    // Warm low-end exhaust body & combustion noise
-    const bodyCutoff = 320 + rpmFrac * 780 + throttle * 420;
-    this.bodyFilter.frequency.setTargetAtTime(bodyCutoff, now, 0.03);
-    this.combFilter.frequency.setTargetAtTime(280 + rpmFrac * 1400, now, 0.03);
-    this.combGain.gain.setTargetAtTime((0.03 + 0.14 * throttle) * (0.45 + 0.55 * rpmFrac), now, 0.03);
-
-    // Overall engine loudness rises dramatically with RPM + throttle load
-    const engineVol = (0.28 + 0.36 * rpmFrac + 0.38 * throttle) * brapMod * revCutMod;
-    this.engineOutGain.gain.setTargetAtTime(engineVol, now, 0.02);
-
-    // Exhaust overrun crackle when lifting suddenly off high-RPM throttle
-    if (this.prevThrottle > 0.65 && throttle < 0.12 && rpmFrac > 0.58) {
-      this.triggerShiftSound(rpmFrac * 0.75, true);
-    }
-    this.prevThrottle = throttle;
-
-    // 5. Turbocharger spool whine (W16, W24, F4, R2, etc.)
-    if (p.turboWhine > 0) {
-      const turboFreq = 1800 + rpmFrac * 3400 + throttle * 1100;
-      const turboLevel = p.turboWhine * 0.075 * throttle * Math.max(0.1, rpmFrac);
-      this.turboOsc.frequency.setTargetAtTime(turboFreq, now, 0.04);
-      this.turboGain.gain.setTargetAtTime(turboLevel, now, 0.05);
+    if (this.workletReady && this.workletNode) {
+      // Stream live vehicle telemetry & forced-induction boost state to the 48kHz physical AudioWorklet
+      const gearboxWhineAmt = CATEGORY_GEARBOX_WHINE[this.categoryId] ?? 0.1;
+      const fanSuctionAmt = this.categoryId === 'fancar' ? 1.0 : 0.0;
+      this.workletNode.port.postMessage({
+        type: 'telemetry',
+        rpm,
+        revLimit,
+        throttle,
+        speedKmh,
+        gear,
+        gearboxWhineAmt,
+        fanSuctionAmt,
+        aspirationMode,
+        turboSize,
+        boostBar,
+        maxBoostBar,
+      });
     } else {
-      this.turboGain.gain.setTargetAtTime(0.0001, now, 0.05);
+      // Fallback 4-oscillator synth path
+      const revHz = rpm / 60;
+      const maxAudioHz = 11500;
+      for (let i = 0; i < 4; i++) {
+        const freq = Math.min(maxAudioHz, Math.max(24, revHz * p.orders[i]));
+        this.oscs[i].frequency.setTargetAtTime(freq, now, 0.015);
+        const harmonicBoost = i >= 2 ? 0.55 + 0.65 * throttle * (0.4 + 0.6 * rpmFrac) : 0.78 + 0.35 * throttle;
+        this.oscGains[i].gain.setTargetAtTime(p.gains[i] * harmonicBoost, now, 0.025);
+      }
+
+      let brapMod = 1.0;
+      if (p.rotaryBrap > 0 && rpm < 3400) {
+        const idleFactor = 1 - Math.max(0, (rpm - 1100) / 2300);
+        this.brapPhase += dt * (8.5 + (rpm / 1000) * 2.2) * Math.PI * 2;
+        const pulse = 0.5 + 0.5 * Math.sin(this.brapPhase);
+        brapMod = 1.0 - p.rotaryBrap * idleFactor * 0.42 * (1 - pulse);
+      }
+
+      let revCutMod = 1.0;
+      if (rpm >= revLimit * 0.992 && throttle > 0.2) {
+        this.revCutPhase += dt * 24 * Math.PI * 2;
+        revCutMod = Math.sin(this.revCutPhase) > -0.15 ? 1.0 : 0.18;
+      }
+
+      const f1 = Math.min(6000, p.formants[0].freqBase + p.formants[0].freqRpm * rpmFrac + throttle * 260);
+      const f2 = Math.min(9500, p.formants[1].freqBase + p.formants[1].freqRpm * rpmFrac + throttle * 450);
+      this.formant1.frequency.setTargetAtTime(f1, now, 0.025);
+      this.formant2.frequency.setTargetAtTime(f2, now, 0.025);
+      this.formant1Gain.gain.setTargetAtTime(p.formants[0].gain * (0.45 + 0.75 * throttle), now, 0.03);
+      this.formant2Gain.gain.setTargetAtTime(p.formants[1].gain * (0.35 + 0.90 * throttle * (0.5 + 0.5 * rpmFrac)), now, 0.03);
+
+      const bodyCutoff = 320 + rpmFrac * 780 + throttle * 420;
+      this.bodyFilter.frequency.setTargetAtTime(bodyCutoff, now, 0.03);
+      this.combFilter.frequency.setTargetAtTime(280 + rpmFrac * 1400, now, 0.03);
+      this.combGain.gain.setTargetAtTime((0.03 + 0.14 * throttle) * (0.45 + 0.55 * rpmFrac), now, 0.03);
+
+      const engineVol = (0.28 + 0.36 * rpmFrac + 0.38 * throttle) * brapMod * revCutMod;
+      this.engineOutGain.gain.setTargetAtTime(engineVol, now, 0.02);
+
+      if (this.prevThrottle > 0.65 && throttle < 0.12 && rpmFrac > 0.58) {
+        this.triggerShiftSound(rpmFrac * 0.75, true);
+      }
+      this.prevThrottle = throttle;
+
+      if (aspiration === 'TB') {
+        const turboBase = turboSize === 0 ? 2400 : turboSize === 2 ? 1700 : 2000;
+        const turboFreq = turboBase + rpmFrac * 3400 + boostBar * 1250;
+        const turboLevel = Math.min(0.11, 0.025 + boostBar * 0.042 * (0.4 + 0.6 * throttle));
+        this.turboOsc.frequency.setTargetAtTime(turboFreq, now, 0.04);
+        this.turboGain.gain.setTargetAtTime(turboLevel, now, 0.05);
+      } else if (aspiration === 'SC') {
+        const scFreq = Math.min(6200, Math.max(240, (rpm / 60) * 14.5));
+        const scLevel = Math.min(0.10, (0.02 + 0.065 * throttle) * Math.max(0.3, maxBoostBar / 1.2));
+        this.turboOsc.frequency.setTargetAtTime(scFreq, now, 0.015);
+        this.turboGain.gain.setTargetAtTime(scLevel, now, 0.025);
+      } else {
+        this.turboGain.gain.setTargetAtTime(0.0001, now, 0.05);
+      }
     }
 
-    // 6. Tire Squeal (dry screech vs wet water spray hiss)
+    // Dual-Band Tire Squeal (dry rubber screech vs wet water spray hiss)
     const slipUtil = telemetry.maxSlipUtil || 0;
     const isWet = (weather?.wetness || 0) > 0.35;
     const slipOver = Math.max(0, slipUtil - 0.82);
     const speedFactor = Math.min(1, speedKmh / 35);
-    const tireLevel = Math.min(0.32, slipOver * 0.45 * speedFactor);
-    const tireFreq = isWet ? 2400 + Math.min(1200, speedKmh * 5) : 1120 + Math.min(480, slipOver * 420);
+    const tireLevel = Math.min(0.30, slipOver * 0.44 * speedFactor);
+    const tireFreq = isWet ? 2400 + Math.min(1200, speedKmh * 5) : 1080 + Math.min(500, slipOver * 420);
     this.tireFilter.frequency.setTargetAtTime(tireFreq, now, 0.04);
-    this.tireFilter.Q.setTargetAtTime(isWet ? 1.4 : 6.2, now, 0.05);
+    this.tireFilter.Q.setTargetAtTime(isWet ? 1.4 : 6.4, now, 0.05);
     this.tireGain.gain.setTargetAtTime(Math.max(0.0001, tireLevel), now, 0.03);
 
-    // 7. Aerodynamic Wind & Road Rush above 60 km/h
+    this.tireFilter2.frequency.setTargetAtTime(isWet ? 4200 : tireFreq * 1.92, now, 0.04);
+    this.tireFilter2.Q.setTargetAtTime(isWet ? 1.2 : 5.2, now, 0.05);
+    this.tireGain2.gain.setTargetAtTime(Math.max(0.0001, tireLevel * (isWet ? 0.55 : 0.42)), now, 0.03);
+
+    // Aerodynamic Wind & Road Rush above 50 km/h
     const windFrac = Math.max(0, (speedKmh - 50) / 280);
     const windLevel = Math.min(0.24, Math.pow(windFrac, 1.55) * 0.22);
     this.windFilter.frequency.setTargetAtTime(260 + windFrac * 720, now, 0.05);

@@ -3,6 +3,89 @@ import { REAL_CIRCUIT_GEOMETRIES } from './RealCircuitGeometries.js';
 const _cache = new Map();
 
 /**
+ * Per-layout spawn fraction positioned on the straight approach right before
+ * each circuit's final corner (the corner directly preceding the control line).
+ */
+export const LAYOUT_SPAWN_FRAC = {
+  suzuka_full: 0.858,      // Approach before Casio Triangle chicane
+  fuji_gp: 0.780,          // Approach before Panasonic Corner (Final Corner)
+  tsukuba_tc2000: 0.775,   // Back straight before Final Sweeping Right
+  autopolis_full: 0.832,   // Approach before Final Right Corner
+  nur_nordschleife: 0.979, // Straight before final left corner onto start/finish
+  nur_gp: 0.870,           // Straight before Coca-Cola Kurve (Final Corner)
+  nur_24h: 0.965,          // Approach before Hohenrain Chicane
+  spa_gp: 0.935,           // Straight before Bus Stop Chicane
+  sarthe_24h: 0.953,       // Approach before Ford Chicanes
+  interlagos_gp: 0.888,    // Subida dos Boxes approach before T14/15 Arquibancadas
+  monza_gp: 0.812,         // Back straight before Curva Parabolica (Alboreto)
+  brands_gp: 0.845,        // Straight before Clearways / Clark Curve
+  silverstone_gp: 0.896,   // Approach before Vale / Club final complex
+  catalunya_gp: 0.845,     // Approach before Turn 14 (New Holland)
+  laguna_full: 0.902,      // Straight before Turn 11 Hairpin
+  rbr_gp: 0.862,           // Approach before Turn 10 (Final Corner)
+  watkins_glen_gp: 0.896,  // Straight before Turn 11 Final Corner
+  bathurst_gp: 0.932,      // Conrod/Chase exit straight before Murray's Corner
+  road_atlanta_gp: 0.908,  // Approach before Turn 12 downhill final corner
+  yas_marina_gp: 0.916,    // Straight before Turn 16 Final Corner
+  montreal_gp: 0.912,      // Back straight before Wall of Champions Chicane
+  sugo_gp: 0.727,          // Approach before SUGO uphill 10% Final Corner
+  okayama_gp: 0.882,       // Straight before Okayama Final Corner
+  willow_springs_gp: 0.778,// Straight before Turn 8-9 sweeping final complex
+  motegi_road: 0.882,      // Straight before Victory Corner chicane
+  daytona_road: 0.770,     // Exit of Le Mans Chicane before NASCAR Turn 3-4
+  daytona_oval: 0.676,     // Backstretch approach before NASCAR Turn 3-4
+};
+
+function smoothStep01(t) {
+  const c = Math.max(0, Math.min(1, t));
+  return c * c * (3 - 2 * c);
+}
+
+/**
+ * Computes signed banking angle in radians for circuits with banked oval sections.
+ * Positive bankRad = Right (-X) edge raised higher than Left (+X) edge (banked for CCW left turns like Daytona).
+ */
+function computeBankingRad(layoutId, frac) {
+  const DEG2RAD = Math.PI / 180;
+  const f = ((frac % 1) + 1) % 1;
+
+  // Helper: smooth plateau in degrees over [a, b] with transition ramps [a-ramp, a] and [b, b+ramp]
+  const plateauDeg = (x, start, end, ramp, peakDeg) => {
+    if (x < start - ramp || x > end + ramp) return 0;
+    if (x < start) return peakDeg * smoothStep01((x - (start - ramp)) / ramp);
+    if (x > end) return peakDeg * smoothStep01((end + ramp - x) / ramp);
+    return peakDeg;
+  };
+
+  if (layoutId === 'daytona_oval') {
+    // Real Daytona International Speedway: 31° Turns 1-2 & 3-4, 18° Tri-Oval frontstretch, 3° backstretch
+    let deg = 3.0;
+    // Tri-oval frontstretch (wraps around frac=0: 0.94..1.00 and 0.00..0.11)
+    const fWrap = f > 0.5 ? f - 1 : f; // [-0.5, 0.5]
+    deg = Math.max(deg, plateauDeg(fWrap, -0.025, 0.085, 0.045, 18.0));
+    // Turns 1 & 2 (31°)
+    deg = Math.max(deg, plateauDeg(f, 0.255, 0.415, 0.045, 31.0));
+    // Turns 3 & 4 (31°)
+    deg = Math.max(deg, plateauDeg(f, 0.705, 0.885, 0.045, 31.0));
+    return deg * DEG2RAD;
+  }
+
+  if (layoutId === 'daytona_road') {
+    // Real Daytona 24h Road Course: 18° Tri-Oval frontstretch, 0° infield & bus stop, 31° NASCAR Turns 1-2 & 3-4
+    let deg = 0.0;
+    const fWrap = f > 0.5 ? f - 1 : f;
+    deg = Math.max(deg, plateauDeg(fWrap, -0.02, 0.055, 0.035, 18.0));
+    // NASCAR Turns 1 & 2 (31°)
+    deg = Math.max(deg, plateauDeg(f, 0.49, 0.585, 0.035, 31.0));
+    // NASCAR Turns 3 & 4 (31°)
+    deg = Math.max(deg, plateauDeg(f, 0.81, 0.905, 0.035, 31.0));
+    return deg * DEG2RAD;
+  }
+
+  return 0;
+}
+
+/**
  * Evaluates a real-world 1:1 meter circuit geometry from RealCircuitGeometries.js
  * into dense, smooth closed Catmull-Rom track samples + an accurately proportioned Pit Lane.
  * Pure JS (no Three.js dependency) so TrackCollider & Node verification tests run directly.
@@ -69,10 +152,15 @@ export function buildTrackSamples(layoutId) {
     const isUnderpass = Boolean(p1.underpass) || Boolean(p2.underpass);
     const layer = isBridge ? 1 : 0;
 
+    const frac = i / totalSamples;
+    const bankRad = computeBankingRad(layoutId, frac);
+    // Raise centerline so inner apron stays flush with flat ground/pit lane while outer edge banks upward!
+    const bankCenterLift = (geom.roadWidth * 0.5) * Math.abs(Math.tan(bankRad));
+
     samples.push({
       index: i,
       x,
-      y,
+      y: y + bankCenterLift,
       z,
       tx: 0,
       ty: 0,
@@ -80,8 +168,9 @@ export function buildTrackSamples(layoutId) {
       lx: 1, // +X Left unit vector on horizontal road plane
       lz: 0,
       curvature: 0,
+      bankRad,
       dist: 0,
-      frac: i / totalSamples,
+      frac,
       width: geom.roadWidth,
       isBridge,
       isUnderpass,
@@ -144,6 +233,7 @@ export function buildTrackSamples(layoutId) {
     samples,
     totalLength,
     pitLane,
+    spawnFrac: LAYOUT_SPAWN_FRAC[layoutId] ?? 0.90,
   };
   _cache.set(layoutId, result);
   return result;
@@ -183,10 +273,12 @@ function buildPitLaneSamples(samples, totalLength, spec) {
 
     const offset = pitOffset * blend * pitSide;
     const isPitBox = u >= 0.30 && u <= 0.70;
+    // Keep pit lane smoothly aligned with the flat inner apron height on banked tri-ovals
+    const innerEdgeDrop = (spec.roadWidth * 0.5) * Math.tan(s.bankRad || 0) * pitSide;
 
     pitSamples.push({
       x: s.x + s.lx * offset,
-      y: s.y + 0.03,
+      y: s.y - innerEdgeDrop + 0.03,
       z: s.z + s.lz * offset,
       lx: s.lx,
       lz: s.lz,

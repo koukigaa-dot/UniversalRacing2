@@ -213,7 +213,8 @@ function _buildHeightfieldTerrain(samples, pitLane, grassTex) {
     if (s.z < minZ) minZ = s.z;
     if (s.z > maxZ) maxZ = s.z;
     if (!s.isBridge) {
-      groundRoadPts.push({ x: s.x, y: s.y, z: s.z, halfW: s.width * 0.5 });
+      const bankDrop = (s.width * 0.5) * Math.abs(Math.tan(s.bankRad || 0));
+      groundRoadPts.push({ x: s.x, y: s.y - bankDrop, z: s.z, halfW: s.width * 0.5 });
     }
   }
   for (const p of pitLane.samples) {
@@ -395,11 +396,14 @@ function _buildRoadRibbon(samples, roadTex) {
   for (let i = 0; i <= N; i++) {
     const s = samples[i % N];
     const hw = s.width * 0.5;
+    const tanB = Math.tan(s.bankRad || 0);
+    const yLeft = s.y - hw * tanB;
+    const yRight = s.y + hw * tanB;
     const dist = i === N ? samples[N - 1].dist + 6.5 : s.dist;
     const vCoord = dist / 14;
 
-    positions.push(s.x + s.lx * hw, s.y, s.z + s.lz * hw);
-    positions.push(s.x - s.lx * hw, s.y, s.z - s.lz * hw);
+    positions.push(s.x + s.lx * hw, yLeft, s.z + s.lz * hw);
+    positions.push(s.x - s.lx * hw, yRight, s.z - s.lz * hw);
     uvs.push(0, vCoord, 1, vCoord);
 
     if (i < N) {
@@ -412,15 +416,21 @@ function _buildRoadRibbon(samples, roadTex) {
       const sNext = samples[(i + 1) % N];
       if (!s.isBridge && !sNext.isBridge) {
         const hwNext = sNext.width * 0.5;
+        const tanBNext = Math.tan(sNext.bankRad || 0);
         const skirtOut = 2.6;
-        const skirtDrop = -0.85;
         for (const side of [1, -1]) {
           const base = bedVert;
+          const edgeY0 = s.y - side * hw * tanB;
+          const edgeY1 = sNext.y - side * hwNext * tanB;
+          const groundY0 = s.y - hw * Math.abs(tanB) - 0.85;
+          const groundY1 = sNext.y - hwNext * Math.abs(tanB) - 0.85;
+          const outerOff0 = Math.abs(s.bankRad || 0) > 0.08 && side * (s.bankRad || 0) < 0 ? hw + 4.8 : hw + skirtOut;
+          const outerOff1 = Math.abs(sNext.bankRad || 0) > 0.08 && side * (sNext.bankRad || 0) < 0 ? hwNext + 4.8 : hwNext + skirtOut;
           bedPos.push(
-            s.x + s.lx * hw * side, s.y - 0.02, s.z + s.lz * hw * side,
-            s.x + s.lx * (hw + skirtOut) * side, s.y + skirtDrop, s.z + s.lz * (hw + skirtOut) * side,
-            sNext.x + sNext.lx * hwNext * side, sNext.y - 0.02, sNext.z + sNext.lz * hwNext * side,
-            sNext.x + sNext.lx * (hwNext + skirtOut) * side, sNext.y + skirtDrop, sNext.z + sNext.lz * (hwNext + skirtOut) * side
+            s.x + s.lx * hw * side, edgeY0 - 0.02, s.z + s.lz * hw * side,
+            s.x + s.lx * outerOff0 * side, Math.min(edgeY0 - 0.85, groundY0), s.z + s.lz * outerOff0 * side,
+            sNext.x + sNext.lx * hwNext * side, edgeY1 - 0.02, sNext.z + sNext.lz * hwNext * side,
+            sNext.x + sNext.lx * outerOff1 * side, Math.min(edgeY1 - 0.85, groundY1), sNext.z + sNext.lz * outerOff1 * side
           );
           if (side > 0) bedIdx.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
           else bedIdx.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
@@ -559,7 +569,11 @@ function _buildCurbs(samples, curbTex) {
     const v0 = s0.dist / 3.2;
     const v1 = (i === N - 1 ? s0.dist + 6.5 : s1.dist) / 3.2;
 
+    const tanB0 = Math.tan(s0.bankRad || 0);
+    const tanB1 = Math.tan(s1.bankRad || 0);
     for (const side of [1, -1]) {
+      // Skip apex curbs on the raised outer wall of high-banked oval turns
+      if (side * (s0.bankRad || 0) < -0.18 || side * (s1.bankRad || 0) < -0.18) continue;
       const b = vIdx;
       const i0x = s0.x + s0.lx * (hw0 - 0.05) * side;
       const i0z = s0.z + s0.lz * (hw0 - 0.05) * side;
@@ -571,11 +585,16 @@ function _buildCurbs(samples, curbTex) {
       const o1x = s1.x + s1.lx * (hw1 + curbW) * side;
       const o1z = s1.z + s1.lz * (hw1 + curbW) * side;
 
+      const yi0 = s0.y - side * (hw0 - 0.05) * tanB0;
+      const yo0 = s0.y - side * hw0 * tanB0;
+      const yi1 = s1.y - side * (hw1 - 0.05) * tanB1;
+      const yo1 = s1.y - side * hw1 * tanB1;
+
       positions.push(
-        i0x, s0.y + 0.03, i0z,
-        o0x, s0.y + 0.07, o0z,
-        i1x, s1.y + 0.03, i1z,
-        o1x, s1.y + 0.07, o1z
+        i0x, yi0 + 0.03, i0z,
+        o0x, yo0 + 0.07, o0z,
+        i1x, yi1 + 0.03, i1z,
+        o1x, yo1 + 0.07, o1z
       );
       uvs.push(0, v0, 1, v0, 0, v1, 1, v1);
 
@@ -677,9 +696,11 @@ function _buildPitComplex(pitLane, mainSamples, pitBoxTex) {
         const i1x = c1x - m1.lx * wHalfThick, i1z = c1z - m1.lz * wHalfThick;
         const o1x = c1x + m1.lx * wHalfThick, o1z = c1z + m1.lz * wHalfThick;
 
-        addWallQuad([i0x, m0.y, i0z], [i0x, m0.y + wH, i0z], [i1x, m1.y, i1z], [i1x, m1.y + wH, i1z]);
-        addWallQuad([o0x, m0.y + wH, o0z], [o0x, m0.y, o0z], [o1x, m1.y + wH, o1z], [o1x, m1.y, o1z]);
-        addWallQuad([i0x, m0.y + wH, i0z], [o0x, m0.y + wH, o0z], [i1x, m1.y + wH, i1z], [o1x, m1.y + wH, o1z]);
+        const yWall0 = m0.y - (m0.width * 0.5) * Math.tan(m0.bankRad || 0) * pitSide;
+        const yWall1 = m1.y - (m1.width * 0.5) * Math.tan(m1.bankRad || 0) * pitSide;
+        addWallQuad([i0x, yWall0, i0z], [i0x, yWall0 + wH, i0z], [i1x, yWall1, i1z], [i1x, yWall1 + wH, i1z]);
+        addWallQuad([o0x, yWall0 + wH, o0z], [o0x, yWall0, o0z], [o1x, yWall1 + wH, o1z], [o1x, yWall1, o1z]);
+        addWallQuad([i0x, yWall0 + wH, i0z], [o0x, yWall0 + wH, o0z], [i1x, yWall1 + wH, i1z], [o1x, yWall1 + wH, o1z]);
       }
     }
   }
@@ -789,19 +810,24 @@ function _buildStartArea(samples, spec, circuitMeta, sampleTerrainY) {
   const s0 = samples[0];
   const heading = Math.atan2(s0.tx, s0.tz);
 
-  // Checkered Start/Finish Line
+  // Checkered Start/Finish Line (aligned flush with road banking!)
+  const sfGroup = new THREE.Group();
+  sfGroup.position.set(s0.x, s0.y + 0.04, s0.z);
+  sfGroup.rotation.y = heading;
+  sfGroup.rotation.z = -(s0.bankRad || 0);
+  const sfWidth = (s0.width - 0.6) / Math.max(0.7, Math.cos(s0.bankRad || 0));
   const sfLine = new THREE.Mesh(
-    new THREE.PlaneGeometry(s0.width - 0.6, 2.4),
+    new THREE.PlaneGeometry(sfWidth, 2.4),
     new THREE.MeshBasicMaterial({ map: createStartFinishTexture(), polygonOffset: true, polygonOffsetFactor: -4 })
   );
   sfLine.rotation.x = -Math.PI / 2;
-  sfLine.rotation.z = -heading;
-  sfLine.position.set(s0.x, s0.y + 0.04, s0.z);
-  group.add(sfLine);
+  sfGroup.add(sfLine);
+  group.add(sfGroup);
 
   // Overhead Start/Finish Gantry
   const gantry = new THREE.Group();
-  gantry.position.set(s0.x, s0.y, s0.z);
+  const gantryLift = (s0.width * 0.5) * Math.abs(Math.tan(s0.bankRad || 0));
+  gantry.position.set(s0.x, s0.y + gantryLift * 0.5, s0.z);
   gantry.rotation.y = heading;
 
   const poleMat = new THREE.MeshStandardMaterial({ color: 0xd6dde8, metalness: 0.55, roughness: 0.35 });
@@ -886,20 +912,33 @@ function _buildGuardrails(samples, pitLane) {
       if (s0.isBridge || s1.isBridge) continue;
       if (side === pitLane.pitSide && (pitMainSet.has(i) || pitMainSet.has((i + 1) % N))) continue;
 
-      const off0 = s0.width * 0.5 + 10.2;
-      const off1 = s1.width * 0.5 + 10.2;
+      const isOuterBank0 = side * (s0.bankRad || 0) < -0.14;
+      const isOuterBank1 = side * (s1.bankRad || 0) < -0.14;
+      const off0 = s0.width * 0.5 + (isOuterBank0 ? 1.55 : 10.2);
+      const off1 = s1.width * 0.5 + (isOuterBank1 ? 1.55 : 10.2);
 
       const x0 = s0.x + s0.lx * off0 * side;
       const z0 = s0.z + s0.lz * off0 * side;
       const x1 = s1.x + s1.lx * off1 * side;
       const z1 = s1.z + s1.lz * off1 * side;
 
+      const tanB0 = Math.tan(s0.bankRad || 0);
+      const tanB1 = Math.tan(s1.bankRad || 0);
+      const yBase0 = isOuterBank0
+        ? s0.y - side * (s0.width * 0.5 + 1.1) * tanB0
+        : s0.y - (s0.width * 0.5) * Math.abs(tanB0);
+      const yBase1 = isOuterBank1
+        ? s1.y - side * (s1.width * 0.5 + 1.1) * tanB1
+        : s1.y - (s1.width * 0.5) * Math.abs(tanB1);
+      const wallTop0 = isOuterBank0 ? 1.45 : 1.05;
+      const wallTop1 = isOuterBank1 ? 1.45 : 1.05;
+
       const b = vIdx;
       positions.push(
-        x0, s0.y + 0.15, z0,
-        x0, s0.y + 1.05, z0,
-        x1, s1.y + 0.15, z1,
-        x1, s1.y + 1.05, z1
+        x0, yBase0 + 0.05, z0,
+        x0, yBase0 + wallTop0, z0,
+        x1, yBase1 + 0.05, z1,
+        x1, yBase1 + wallTop1, z1
       );
       indices.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
       vIdx += 4;

@@ -95,7 +95,7 @@ export class SuspensionModel {
     // Moments of inertia for pitch and roll
     this.iPitch = this.mass * (this.wheelbase * 0.34) ** 2;
     this.iRoll = this.mass * (this.trackWidth * 0.36) ** 2;
-    this.maxTravel = cat.id === 'suv' ? 0.14 : cat.id === 'formula' ? 0.055 : 0.095;
+    this.maxTravel = cat.id === 'suv' ? 0.14 : (cat.id === 'formula' || cat.id === 'fancar') ? 0.052 : 0.095;
   }
 
   /**

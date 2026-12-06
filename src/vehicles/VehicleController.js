@@ -20,11 +20,11 @@ function disposeObject3D(obj) {
 }
 
 /**
- * VehicleController: Bridges VehiclePhysics with procedural 9-category 3D bodies
+ * VehicleController: Bridges VehiclePhysics with procedural 10-category 3D bodies
  * and 5 swappable 3D wheel designs.
  * - Body color updates instantaneously without rebuilding meshes.
  * - Category, wheel design, and tire compound changes rebuild smoothly mid-drive.
- * - All 4 wheels are separate objects synced with stroke, steer, camber, toe & spin.
+ * - All 4 wheels & chassis share groundAlignGroup so banked ovals tilt flush with the asphalt.
  */
 export class VehicleController {
   constructor(scene, initialSetup) {
@@ -33,12 +33,15 @@ export class VehicleController {
     this.physics = new VehiclePhysics(initialSetup);
 
     this.root = new THREE.Group();
+    this.groundAlignGroup = new THREE.Group();
     this.chassisGroup = new THREE.Group();
-    this.root.add(this.chassisGroup);
+    this.root.add(this.groundAlignGroup);
+    this.groundAlignGroup.add(this.chassisGroup);
 
     this.bodyGroup = null;
     this.bodyMaterial = null;
     this.brakeLightMaterial = null;
+    this.fanRotor = null;
 
     this.wheels = {};
     for (const key of WHEEL_KEYS) {
@@ -47,7 +50,7 @@ export class VehicleController {
       const spinGroup = new THREE.Group();
       pivot.add(camberGroup);
       camberGroup.add(spinGroup);
-      this.root.add(pivot);
+      this.groundAlignGroup.add(pivot);
       this.wheels[key] = { pivot, camberGroup, spinGroup, stationaryObj: null, spinObj: null };
     }
 
@@ -70,6 +73,7 @@ export class VehicleController {
     this.bodyGroup = built.group;
     this.bodyMaterial = built.bodyMaterial;
     this.brakeLightMaterial = built.brakeLightMaterial;
+    this.fanRotor = built.fanRotor || null;
     this.chassisGroup.add(this.bodyGroup);
     this._builtCategoryId = categoryId;
   }
@@ -152,6 +156,10 @@ export class VehicleController {
   }
 
   shiftUp() {
+    if (this.setup.transmissionType === 'CVT') {
+      if (this.physics.engine.gear < 1) return this.physics.shiftUp();
+      return false;
+    }
     if (this.setup.shiftMode === 'MT' || this.physics.engine.gear <= 0) {
       return this.physics.shiftUp();
     }
@@ -159,6 +167,12 @@ export class VehicleController {
   }
 
   shiftDown() {
+    if (this.setup.transmissionType === 'CVT') {
+      if (Math.abs(this.physics.localVz) < 1.5 && this.physics.engine.gear >= 0) {
+        return this.physics.shiftDown();
+      }
+      return false;
+    }
     if (this.setup.shiftMode === 'MT' || (Math.abs(this.physics.localVz) < 1.5 && this.physics.engine.gear <= 1)) {
       return this.physics.shiftDown();
     }
@@ -167,11 +181,11 @@ export class VehicleController {
 
   update(dt, input) {
     const telemetry = this.physics.update(dt, input);
-    this._syncVisuals(input.brake);
+    this._syncVisuals(input.brake, dt);
     return telemetry;
   }
 
-  _syncVisuals(brakeInput) {
+  _syncVisuals(brakeInput, dt = 0) {
     const vis = this.physics.getVisualState();
     const cat = getCategoryById(this.setup.categoryId);
 
@@ -179,10 +193,20 @@ export class VehicleController {
     this.root.position.set(vis.position.x, vis.position.y, vis.position.z);
     this.root.rotation.set(0, vis.heading, 0);
 
+    // Track slope & banked oval alignment applied to both chassis and all 4 wheels
+    this.groundAlignGroup.rotation.x = vis.groundPitch;
+    this.groundAlignGroup.rotation.z = vis.groundRoll;
+
     // Sprung chassis heave, pitch (nose dive on braking), and roll (lean outward in turns)
     this.chassisGroup.position.y = vis.heave;
-    this.chassisGroup.rotation.x = vis.pitch;
-    this.chassisGroup.rotation.z = vis.roll;
+    this.chassisGroup.rotation.x = vis.suspPitch;
+    this.chassisGroup.rotation.z = vis.suspRoll;
+
+    // Active rear suction fan turbine animation (Red Bull X2014 Fan Car)
+    if (this.fanRotor && dt > 0) {
+      const rpmRatio = Math.max(0, Math.min(1, this.physics.engine.rpm / Math.max(1000, this.setup.revLimit || 15000)));
+      this.fanRotor.rotation.z += dt * (10 + rpmRatio * 46);
+    }
 
     // Brake light glow
     if (this.brakeLightMaterial) {

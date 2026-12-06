@@ -12,6 +12,36 @@ import {
 
 const LEGACY_SETUP_STORAGE_KEY = 'ur2_car_setup_v1';
 const SETUP_STORAGE_KEY = 'ur2_car_setups_v2';
+const LAP_RECORDS_STORAGE_KEY = 'ur2_lap_records_v1';
+const MAX_RANKING_ENTRIES = 10;
+
+function sanitizeLapEntry(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const timeSec = Number(raw.timeSec);
+  if (!Number.isFinite(timeSec) || timeSec <= 1) return null;
+  const recordedAt =
+    typeof raw.recordedAt === 'string' && !Number.isNaN(Date.parse(raw.recordedAt))
+      ? raw.recordedAt
+      : new Date().toISOString();
+  return {
+    timeSec: Math.round(timeSec * 1000) / 1000,
+    recordedAt,
+    categoryId: getCategoryById(raw.categoryId).id,
+    engineTypeId: getEngineById(raw.engineTypeId).id,
+    drivetrain: typeof raw.drivetrain === 'string' ? raw.drivetrain : 'RWD',
+    tireId: getTireById(raw.tireId).id,
+    weatherId: getWeatherById(raw.weatherId).id,
+  };
+}
+
+function sortAndTrimTop10(list) {
+  return [...list]
+    .sort((a, b) => {
+      if (a.timeSec !== b.timeSec) return a.timeSec - b.timeSec;
+      return String(a.recordedAt).localeCompare(String(b.recordedAt));
+    })
+    .slice(0, MAX_RANKING_ENTRIES);
+}
 
 export class StateManager {
   constructor() {
@@ -26,6 +56,7 @@ export class StateManager {
     this.carSetupsByCategory = {};
     this.activeCategoryId = 'sports';
     this.carSetup = this.loadCarSetups();
+    this.lapRecords = this.loadLapRecords();
     this.listeners = new Map();
   }
 
@@ -159,6 +190,116 @@ export class StateManager {
     this.emit('setupChanged', this.carSetup);
   }
 
+  loadLapRecords() {
+    const records = {};
+    try {
+      const raw = localStorage.getItem(LAP_RECORDS_STORAGE_KEY);
+      if (!raw) return records;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return records;
+
+      for (const [layoutId, bucket] of Object.entries(parsed)) {
+        if (!bucket || typeof bucket !== 'object') continue;
+        const overall = Array.isArray(bucket.overall)
+          ? sortAndTrimTop10(bucket.overall.map(sanitizeLapEntry).filter(Boolean))
+          : [];
+        const byCategory = {};
+        if (bucket.byCategory && typeof bucket.byCategory === 'object') {
+          for (const [catId, list] of Object.entries(bucket.byCategory)) {
+            if (!Array.isArray(list)) continue;
+            const clean = sortAndTrimTop10(list.map(sanitizeLapEntry).filter(Boolean));
+            if (clean.length > 0) byCategory[getCategoryById(catId).id] = clean;
+          }
+        }
+        records[layoutId] = { overall, byCategory };
+      }
+    } catch {
+      // Ignore corrupt storage
+    }
+    return records;
+  }
+
+  saveLapRecords() {
+    try {
+      localStorage.setItem(LAP_RECORDS_STORAGE_KEY, JSON.stringify(this.lapRecords));
+    } catch {
+      // ignore storage quota issues
+    }
+  }
+
+  recordLapTime({ layoutId, timeSec, setup, weatherId = 'sunny', recordedAt = null }) {
+    if (!layoutId || !Number.isFinite(timeSec) || timeSec <= 1) {
+      return {
+        entry: null,
+        overallRank: null,
+        categoryRank: null,
+        isOverallBest: false,
+        isCategoryBest: false,
+      };
+    }
+
+    const entry = sanitizeLapEntry({
+      timeSec,
+      recordedAt: recordedAt || new Date().toISOString(),
+      categoryId: setup?.categoryId,
+      engineTypeId: setup?.engineTypeId,
+      drivetrain: setup?.drivetrain,
+      tireId: setup?.tireId,
+      weatherId,
+    });
+    if (!entry) {
+      return {
+        entry: null,
+        overallRank: null,
+        categoryRank: null,
+        isOverallBest: false,
+        isCategoryBest: false,
+      };
+    }
+
+    if (!this.lapRecords[layoutId]) {
+      this.lapRecords[layoutId] = { overall: [], byCategory: {} };
+    }
+    const bucket = this.lapRecords[layoutId];
+    const catId = entry.categoryId;
+
+    const nextOverall = sortAndTrimTop10([...(bucket.overall || []), entry]);
+    const nextCat = sortAndTrimTop10([...(bucket.byCategory[catId] || []), entry]);
+
+    bucket.overall = nextOverall;
+    bucket.byCategory[catId] = nextCat;
+
+    const overallIdx = nextOverall.indexOf(entry);
+    const catIdx = nextCat.indexOf(entry);
+
+    this.saveLapRecords();
+    this.emit('recordsChanged', { layoutId, entry });
+
+    return {
+      entry,
+      overallRank: overallIdx >= 0 ? overallIdx + 1 : null,
+      categoryRank: catIdx >= 0 ? catIdx + 1 : null,
+      isOverallBest: overallIdx === 0,
+      isCategoryBest: catIdx === 0,
+    };
+  }
+
+  getOverallRanking(layoutId) {
+    return this.lapRecords[layoutId]?.overall || [];
+  }
+
+  getCategoryRanking(layoutId, categoryId) {
+    const catId = getCategoryById(categoryId).id;
+    return this.lapRecords[layoutId]?.byCategory?.[catId] || [];
+  }
+
+  getBestLapForLayout(layoutId, categoryId = null) {
+    if (categoryId) {
+      return this.getCategoryRanking(layoutId, categoryId)[0] || null;
+    }
+    return this.getOverallRanking(layoutId)[0] || null;
+  }
+
   setScreen(screen) {
     this.screen = screen;
     this.activeModal = null;
@@ -209,7 +350,9 @@ export class StateManager {
     const cat = getCategoryById(this.carSetup.categoryId);
     const eng = getEngineById(this.carSetup.engineTypeId);
     const tire = getTireById(this.carSetup.tireId);
-    return `${cat.name} · ${eng.id} · ${this.carSetup.drivetrain} · ${tire.code}`;
+    const asp = this.carSetup.aspiration || 'NA';
+    const tx = this.carSetup.transmissionType || 'SCT';
+    return `${cat.name} · ${eng.id} ${asp} · ${tx} · ${this.carSetup.drivetrain} · ${tire.code}`;
   }
 
   getSnapshot() {

@@ -127,6 +127,35 @@ export class VehiclePhysics {
     this.currentSurfaceMuScale = 1.0;
     this.currentExtraDrag = 0;
     this.currentSlopeAccelLon = 0;
+    this.currentSlopeAccelLat = 0;
+    this.currentBankRad = 0;
+    this.currentBankLeftDot = 1;
+    this.currentBankFwdDot = 0;
+    this.currentBankNormalBoostN = 0;
+
+    // Immediately align spawn height & pitch/roll to banked or sloped track surfaces
+    if (this.surfaceSampler) {
+      const s0 = this.surfaceSampler(this.position.x, this.position.z, this.position.y, this.trackHint);
+      if (s0) {
+        this.lastSurfaceSample = s0;
+        this.position.y = s0.y;
+        this.trackHint = s0.trackHint ?? this.trackHint;
+        const sinH = Math.sin(this.heading);
+        const cosH = Math.cos(this.heading);
+        const fwdDotTan = sinH * s0.tangentX + cosH * s0.tangentZ;
+        const leftDotTan = cosH * s0.tangentX - sinH * s0.tangentZ;
+        const lx = s0.leftX ?? -s0.tangentZ;
+        const lz = s0.leftZ ?? s0.tangentX;
+        const fwdDotLeft = sinH * lx + cosH * lz;
+        const leftDotLeft = cosH * lx - sinH * lz;
+        const bRad = s0.bankRad || 0;
+        this.currentBankRad = bRad;
+        this.currentBankLeftDot = leftDotLeft;
+        this.currentBankFwdDot = fwdDotLeft;
+        this.groundPitch = -(s0.trackSlopeRad || 0) * fwdDotTan + bRad * fwdDotLeft;
+        this.groundRoll = (s0.trackSlopeRad || 0) * leftDotTan - bRad * leftDotLeft;
+      }
+    }
 
     this.lapTime = 0;
     this.bestLap = null;
@@ -217,18 +246,32 @@ export class VehiclePhysics {
     this.frontDownforceN = (this.setup.downforceFront + this.cat.baseDownforce * 16) * 0.0022 * vSq;
     this.rearDownforceN = (this.setup.downforceRear + this.cat.baseDownforce * 24) * 0.0029 * vSq;
 
+    // Active Rear Suction Fan (Red Bull X2014 Fan Car): speed-independent ground-effect suction scaling with engine RPM (zero aero drag!)
+    if (this.cat.fanSuctionN > 0 && this.fuelL > 0.0001) {
+      const rpmFrac = clamp((this.engine.rpm - 1000) / Math.max(1000, this.setup.revLimit - 1000), 0, 1);
+      const fanSuctionTotal = this.cat.fanSuctionN * (0.42 + 0.58 * rpmFrac);
+      this.frontDownforceN += fanSuctionTotal * 0.44;
+      this.rearDownforceN += fanSuctionTotal * 0.56;
+    }
+
     const totalDfSetting = this.setup.downforceFront + this.setup.downforceRear;
     const airDensityHalf = 0.6125; // 0.5 * 1.225 kg/m^3
     const aeroDragArea = this.cat.baseDragArea + totalDfSetting * 0.00026;
     const dragForceN = airDensityHalf * aeroDragArea * speedMag * speedMag;
 
-    // 3. Suspension & 4-wheel vertical loads Fz
+    // 3. Suspension & 4-wheel vertical loads Fz (including banked-oval centripetal normal load boost & road-plane G)
+    const bankCos = Math.cos(this.currentBankRad);
+    const bankSin = Math.sin(this.currentBankRad);
+    const frontBankN = this.currentBankNormalBoostN * this.suspension.frontWeightRatio;
+    const rearBankN = this.currentBankNormalBoostN * this.suspension.rearWeightRatio;
+    const latAccelRoadPlane = this.latAccel * bankCos - 9.80665 * bankSin * this.currentBankLeftDot;
+    const lonAccelRoadPlane = this.lonAccel * bankCos - 9.80665 * bankSin * this.currentBankFwdDot;
     const susp = this.suspension.update(
       dt,
-      this.lonAccel,
-      this.latAccel,
-      this.frontDownforceN,
-      this.rearDownforceN
+      lonAccelRoadPlane,
+      latAccelRoadPlane,
+      this.frontDownforceN + frontBankN,
+      this.rearDownforceN + rearBankN
     );
 
     // 4. Engine & Drivetrain torque calculation
@@ -330,8 +373,10 @@ export class VehiclePhysics {
       wheelDriveTorque.RR = rTotal * 0.5 - lsdTransfer;
     }
 
-    // 5. Braking & Handbrake torques (load-proportional EBD + front safety margin + rear handbrake lock)
-    const maxBrakeTorqueTotal = this.mass * 4.4; // generous realistic deceleration (~1.1-1.5G on slicks)
+    // 5. Braking & Handbrake torques (load-proportional EBD + user brake power 50-200% + front safety margin + rear handbrake lock)
+    const brakePowerScale = clamp(this.setup.brakePowerPct ?? 100, 50, 200) / 100;
+    const baseBrakeTorqueTotal = this.mass * (this.cat.brakeTorquePerKg || 4.4);
+    const maxBrakeTorqueTotal = baseBrakeTorqueTotal * brakePowerScale;
     const frontLoadSum = susp.loads.FL + susp.loads.FR;
     const rearLoadSum = susp.loads.RL + susp.loads.RR;
     const totalLoadSum = Math.max(100, frontLoadSum + rearLoadSum);
@@ -349,6 +394,8 @@ export class VehiclePhysics {
     let sumFxCar = 0; // +X Left
     let sumFzCar = 0; // +Z Forward
     let sumYawTorque = 0; // +Y CCW (turning Left)
+    let sumLonStiffness = 0;
+    let sumLatStiffness = 0;
 
     const camberGain = 0.85; // suspension roll-to-camber transfer ratio
 
@@ -380,7 +427,7 @@ export class VehiclePhysics {
       const effectiveCamber = staticCamber - w.side * susp.roll * camberGain;
 
       // Tire friction circle forces in wheel local frame
-      const { fx: fLatW, fy: fLonW, lonTorqueStiffness } = this.tires.computeForces(
+      const { fx: fLatW, fy: fLonW, lonTorqueStiffness, lonForceStiffness, latForceStiffness } = this.tires.computeForces(
         key,
         susp.loads[key],
         vxWheel,
@@ -392,6 +439,8 @@ export class VehiclePhysics {
         effectiveWeather,
         dt
       );
+      sumLonStiffness += lonForceStiffness;
+      sumLatStiffness += latForceStiffness;
 
       // Update wheel angular velocity (drive - tire reaction - brakes - rolling resistance)
       // Load-proportioned per-wheel EBD + progressive ABS on foot brake prevents trail-braking lockup spins
@@ -408,15 +457,28 @@ export class VehiclePhysics {
       // Per-wheel brake-TCS assist: gently clamps an overspinning driven wheel back into optimal slip window
       let tcsBrakeNm = 0;
       const isDrivenWheel = w.isFront ? fDriveShare > 0 : rDriveShare > 0;
-      if (tcsLevel > 0 && isDrivenWheel && input.throttle > 0.05 && input.handbrake < 0.2) {
+      const freeRollOmega = vzWheel / this.wheelRadius;
+      if (
+        tcsLevel > 0 &&
+        isDrivenWheel &&
+        input.throttle > 0.05 &&
+        input.handbrake < 0.2 &&
+        this.wheelOmega[key] > Math.max(4.0, freeRollOmega + 1.5)
+      ) {
         const tcsSlipTargets = [0, 0.16, 0.125, 0.095, 0.07, 0.05];
         const wheelSlip = this.tires.state[key].slipRatio;
         if (wheelSlip > tcsSlipTargets[tcsLevel]) {
           const excess = wheelSlip - tcsSlipTargets[tcsLevel];
-          tcsBrakeNm = Math.min(maxBrakeTorqueTotal * 0.45, excess * this.mass * (1.1 + tcsLevel * 0.55));
+          const rawTcsBrake = Math.min(baseBrakeTorqueTotal * 0.35, excess * this.mass * (0.9 + tcsLevel * 0.45));
+          const maxSafeTcsBrake = Math.max(
+            0,
+            (this.wheelOmega[key] - Math.max(2.0, freeRollOmega)) * (this.wheelInertia / dt) * 0.5
+          );
+          tcsBrakeNm = Math.min(rawTcsBrake, maxSafeTcsBrake);
         }
       }
-      const brakeNm = (w.isFront ? footBrakeWheel : footBrakeWheel + handbrakeR) + tcsBrakeNm;
+      const driverBrakeNm = w.isFront ? footBrakeWheel : footBrakeWheel + handbrakeR;
+      const brakeNm = driverBrakeNm + tcsBrakeNm;
       const engBrakeShare = (w.isFront ? fDriveShare : rDriveShare) * 0.5 * engOut.engineBrakingNm;
       const tireReactionTorque = fLonW * this.wheelRadius;
       const rollingDragNm = susp.loads[key] * 0.011 * this.wheelRadius * Math.sign(this.wheelOmega[key]);
@@ -427,7 +489,7 @@ export class VehiclePhysics {
       const totalOpposingNm = brakeNm + engBrakeShare;
       if (Math.abs(this.wheelOmega[key]) > 0.25) {
         netWheelTorque -= Math.sign(this.wheelOmega[key]) * totalOpposingNm;
-      } else if (Math.abs(wheelDriveTorque[key]) < totalOpposingNm) {
+      } else if (Math.abs(wheelDriveTorque[key]) < driverBrakeNm + engBrakeShare) {
         this.wheelOmega[key] = 0;
         netWheelTorque = 0;
       }
@@ -436,8 +498,8 @@ export class VehiclePhysics {
       // Semi-implicit wheel angular integration prevents explicit Euler oscillation under extreme high-speed downforce
       const effectiveWheelInertia = this.wheelInertia + dt * lonTorqueStiffness;
       this.wheelOmega[key] += (netWheelTorque / effectiveWheelInertia) * dt;
-      // Prevent brake from oscillating wheel omega sign near standstill
-      if (brakeNm > 50 && prevOmega * this.wheelOmega[key] < 0) {
+      // Prevent driver brake from oscillating wheel omega sign near standstill
+      if (driverBrakeNm > 50 && prevOmega * this.wheelOmega[key] < 0) {
         this.wheelOmega[key] = 0;
       }
       // Sanity clamp to prevent numeric overflow without imposing an artificial top-speed wall
@@ -455,6 +517,21 @@ export class VehiclePhysics {
       sumYawTorque += w.z * fxCar - w.x * fzCar;
     }
 
+    // Project road-plane tire forces onto horizontal XZ plane and add banked normal force centripetal/gravity pull
+    if (Math.abs(this.currentBankRad) > 1e-4) {
+      const ldl = this.currentBankLeftDot;
+      const fdl = this.currentBankFwdDot;
+      const tireAlongBank = sumFxCar * ldl + sumFzCar * fdl;
+      const projDelta = tireAlongBank * (bankCos - 1);
+      sumFxCar += projDelta * ldl;
+      sumFzCar += projDelta * fdl;
+
+      const totalRoadNormalN = Math.max(this.mass * 3.5, this.mass * 9.80665 + this.currentBankNormalBoostN);
+      const bankHorizN = totalRoadNormalN * bankSin;
+      sumFxCar += bankHorizN * ldl;
+      sumFzCar += bankHorizN * fdl;
+    }
+
     // 7. Aerodynamic drag, off-track gravel/grass drag, toe scrub & real track slope gravity
     if (speedMag > 0.05) {
       const toeScrubDrag = (Math.abs(this.setup.frontToeDeg) + Math.abs(this.setup.rearToeDeg)) * 18 * speedMag;
@@ -464,8 +541,9 @@ export class VehiclePhysics {
       sumFzCar -= (this.localVz / speedMag) * totalDrag;
     }
 
-    // Gravitational hill slope component along car forward axis
+    // Gravitational hill slope component along car forward & lateral axes
     sumFzCar += this.mass * this.currentSlopeAccelLon;
+    sumFxCar += this.mass * this.currentSlopeAccelLat;
 
     // High-speed aerodynamic yaw damping, weathervane directional stability & oversteer rate damping
     const massScale = this.mass / 1280;
@@ -488,9 +566,11 @@ export class VehiclePhysics {
       }
     }
 
-    // 8. Integrate linear & angular motion
-    const axLocal = sumFxCar / this.mass;
-    const azLocal = sumFzCar / this.mass;
+    // 8. Integrate linear & angular motion (semi-implicit effective mass prevents low-speed launch oscillation on ultra-light fan cars)
+    const effectiveMassLat = this.mass + dt * sumLatStiffness;
+    const effectiveMassLon = this.mass + dt * sumLonStiffness;
+    const axLocal = sumFxCar / effectiveMassLat;
+    const azLocal = sumFzCar / effectiveMassLon;
 
     // Smooth acceleration values for weight transfer & G-meter
     this.lonAccel += (azLocal - this.lonAccel) * Math.min(1, dt * 16);
@@ -531,14 +611,32 @@ export class VehiclePhysics {
         this.currentSurfaceMuScale = sample.surfaceMuScale ?? 1.0;
         this.currentExtraDrag = sample.extraRollingDrag ?? 0;
 
-        // Project track slope onto car forward & left axes for authentic hill climb & pitch/roll tilt
+        // Project track slope & banking onto car forward & left axes for authentic hills, oval banking & pitch/roll tilt
         const fwdDotTan = sinH * sample.tangentX + cosH * sample.tangentZ;
         const leftDotTan = cosH * sample.tangentX - sinH * sample.tangentZ;
+        const lx = sample.leftX ?? -sample.tangentZ;
+        const lz = sample.leftZ ?? sample.tangentX;
+        const fwdDotLeft = sinH * lx + cosH * lz;
+        const leftDotLeft = cosH * lx - sinH * lz;
+
         const slopeSin = Math.sin(sample.trackSlopeRad || 0);
         this.currentSlopeAccelLon = -9.80665 * slopeSin * fwdDotTan;
+        this.currentSlopeAccelLat = -9.80665 * slopeSin * leftDotTan;
 
-        const targetGroundPitch = -(sample.trackSlopeRad || 0) * fwdDotTan;
-        const targetGroundRoll = (sample.trackSlopeRad || 0) * leftDotTan;
+        const bRad = sample.bankRad || 0;
+        const bSin = Math.sin(bRad);
+        const bCos = Math.cos(bRad);
+        this.currentBankRad = bRad;
+        this.currentBankLeftDot = leftDotLeft;
+        this.currentBankFwdDot = fwdDotLeft;
+
+        // Centripetal + gravity normal-force change on banked road (positive presses car firmly into 31° bank!)
+        const horizAccelIntoBank = this.latAccel * leftDotLeft + this.lonAccel * fwdDotLeft;
+        const rawBankNormalBoost = this.mass * (9.80665 * (bCos - 1) + horizAccelIntoBank * bSin);
+        this.currentBankNormalBoostN = clamp(rawBankNormalBoost, -this.mass * 4.5, this.mass * 38.0);
+
+        const targetGroundPitch = -(sample.trackSlopeRad || 0) * fwdDotTan + bRad * fwdDotLeft;
+        const targetGroundRoll = (sample.trackSlopeRad || 0) * leftDotTan - bRad * leftDotLeft;
         this.groundPitch += (targetGroundPitch - this.groundPitch) * Math.min(1, dt * 16);
         this.groundRoll += (targetGroundRoll - this.groundRoll) * Math.min(1, dt * 16);
 
@@ -575,6 +673,10 @@ export class VehiclePhysics {
       heave: this.suspension.heave,
       pitch: this.suspension.pitch + this.groundPitch,
       roll: this.suspension.roll + this.groundRoll,
+      groundPitch: this.groundPitch,
+      groundRoll: this.groundRoll,
+      suspPitch: this.suspension.pitch,
+      suspRoll: this.suspension.roll,
       steerAngle: this.steerAngle,
       wheelCompressions: this.suspension.wheelCompressions,
       wheelSpinAngle: this.wheelSpinAngle,
@@ -600,9 +702,23 @@ export class VehiclePhysics {
       revLimit: this.setup.revLimit,
       maxRpmScale: Math.ceil((engineSpec.maxRevLimit + 1000) / 1000) * 1000,
       gear: this.engine.gear,
-      shiftMode: this.setup.shiftMode,
+      transmissionType: this.setup.transmissionType || 'SCT',
+      shiftMode: (this.setup.transmissionType === 'CVT') ? 'AT' : this.setup.shiftMode,
+      isShifting: this.engine.shiftTimer > 0,
+      cvtRatio: this.engine.cvtRatio,
       powerPS: this.engine.currentPowerPS,
       torqueKgfm: this.engine.currentTorqueKgfm,
+      boostBar: this.engine.currentBoostBar,
+      // Manifold pressure for turbo boost gauge: shows realistic intake vacuum (-0.55..0 bar) off-throttle -> +boostBar under load
+      manifoldBar:
+        this.setup.aspiration === 'TB'
+          ? (this.engine.currentBoostBar > 0.02
+              ? this.engine.currentBoostBar
+              : -0.55 * (1 - input.throttle))
+          : 0,
+      maxBoostBar: this.setup.boostBar || 0,
+      aspiration: this.setup.aspiration || 'NA',
+      turboType: this.setup.turboType || 'mid',
       throttle: input.throttle,
       brake: input.brake,
       handbrake: input.handbrake,
