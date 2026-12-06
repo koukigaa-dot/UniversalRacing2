@@ -52,6 +52,10 @@
           <span class="btn-label">操作設定 / CONTROLS</span>
           <span class="btn-desc">キーボード・コントローラー・モバイル配置・ジャイロ操作設定</span>
         </button>
+        <button id="btn-title-replays" class="gt-btn">
+          <span class="btn-label">リプレイ / REPLAYS</span>
+          <span class="btn-desc">保存済み走行リプレイの再生・TVカメラ観戦・管理</span>
+        </button>
       </nav>
 
       <div class="title-footer">
@@ -414,6 +418,24 @@
     <div id="mobile-buttons-layer" class="mobile-buttons-layer"></div>
   </div>
 
+  <!-- Live Replay Broadcast Playback Bar -->
+  <div id="replay-playback-bar" class="replay-playback-bar hidden">
+    <div class="replay-bar-top">
+      <span class="replay-live-pill">● REPLAY</span>
+      <div class="replay-progress-track">
+        <div id="replay-progress-fill" class="replay-progress-fill"></div>
+      </div>
+      <span id="replay-progress-time" class="replay-progress-time">00:00 / 00:00</span>
+    </div>
+    <div class="replay-bar-controls">
+      <button type="button" id="btn-replay-restart" class="gt-btn-sm" title="最初から再生">⏮ 最初</button>
+      <button type="button" id="btn-replay-playpause" class="gt-btn-sm gt-btn-accent">⏸ 一時停止</button>
+      <button type="button" id="btn-replay-speed" class="gt-btn-sm" title="再生速度">1x</button>
+      <button type="button" id="btn-replay-cam" class="gt-btn-sm" title="カメラ切替 (C)">📷 TV REPLAY</button>
+      <button type="button" id="btn-replay-exit" class="gt-btn-sm">✕ 終了</button>
+    </div>
+  </div>
+
   <!-- Pause Menu Modal -->
   <div id="modal-pause" class="modal-backdrop hidden">
     <div class="modal-card pause-card">
@@ -510,6 +532,52 @@
         変更したい項目のボタンをクリックしてから、割り当てたいキーを押してください（<code>Esc</code>でキャンセル）。
       </p>
       <div id="keyconfig-list" class="keyconfig-list"></div>
+    </div>
+  </div>
+
+  <!-- Replay Library Modal -->
+  <div id="modal-replay-list" class="modal-backdrop hidden">
+    <div class="modal-card replay-list-card">
+      <header class="modal-header-row">
+        <div>
+          <span class="menu-eyebrow">REPLAY THEATER</span>
+          <h2 class="modal-title">リプレイ一覧 / REPLAYS</h2>
+        </div>
+        <div class="modal-header-actions">
+          <span id="replay-library-count" class="count-badge" style="align-self:center;">0 件</span>
+          <button id="btn-replay-list-close" class="gt-btn-sm gt-btn-accent">閉じる</button>
+        </div>
+      </header>
+      <p class="keyconfig-note">
+        コースインからタイトルへ戻るまでの全操作・車両セッティング・走行中ガレージチューニングを完全再現します。再生中は <code>C</code> キーまたはカメラボタンで TV カメラ・リプレイ追従・通常3視点を切替できます。
+      </p>
+      <div id="replay-library-list" class="replay-library-list"></div>
+    </div>
+  </div>
+
+  <!-- Save Replay Confirmation Modal (Shown on Exit to Title) -->
+  <div id="modal-replay-save" class="modal-backdrop hidden">
+    <div class="modal-card replay-save-card">
+      <span class="menu-eyebrow">SESSION COMPLETE</span>
+      <h2 class="modal-title">リプレイを保存しますか？</h2>
+      <p class="keyconfig-note" style="margin-top:6px;">
+        コースインから現在までの操作・初期セッティング・走行中のチューニング変更をリプレイデータとして保存できます。
+      </p>
+      <div id="replay-save-summary" class="replay-save-summary"></div>
+      <div class="replay-save-actions">
+        <button id="btn-replay-save-yes" class="gt-btn gt-btn-primary">
+          <span class="btn-label">保存する / SAVE REPLAY</span>
+          <span class="btn-desc">リプレイを保存してタイトル画面へ戻る</span>
+        </button>
+        <button id="btn-replay-save-no" class="gt-btn gt-btn-danger">
+          <span class="btn-label">保存しない / DISCARD</span>
+          <span class="btn-desc">リプレイデータを破棄してタイトル画面へ戻る</span>
+        </button>
+        <button id="btn-replay-save-cancel" class="gt-btn">
+          <span class="btn-label">キャンセル / CANCEL</span>
+          <span class="btn-desc">ポーズメニューへ戻る</span>
+        </button>
+      </div>
     </div>
   </div>
 

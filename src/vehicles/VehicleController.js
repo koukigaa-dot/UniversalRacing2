@@ -58,10 +58,36 @@ export class VehicleController {
     this._builtWheelId = null;
     this._builtTireId = null;
     this.visualSpec = getVehicleVisualSpec(initialSetup.categoryId);
+    this._prevVis = null;
+    this._currVis = null;
+    this._lastBrakeInput = 0;
 
     this.scene.add(this.root);
     this.applySetup(initialSetup);
     this.reset();
+  }
+
+  _cloneVisualState(vis) {
+    return {
+      x: vis.position.x,
+      y: vis.position.y,
+      z: vis.position.z,
+      heading: vis.heading,
+      heave: vis.heave,
+      groundPitch: vis.groundPitch,
+      groundRoll: vis.groundRoll,
+      suspPitch: vis.suspPitch,
+      suspRoll: vis.suspRoll,
+      steerAngle: vis.steerAngle,
+      wheelCompressions: { ...vis.wheelCompressions },
+      wheelSpinAngle: { ...vis.wheelSpinAngle },
+    };
+  }
+
+  _snapInterpolationState() {
+    const snap = this._cloneVisualState(this.physics.getVisualState());
+    this._prevVis = snap;
+    this._currVis = this._cloneVisualState(this.physics.getVisualState());
   }
 
   _rebuildBody(categoryId, bodyColor) {
@@ -138,6 +164,7 @@ export class VehicleController {
       this._rebuildWheels(setup.categoryId, setup.wheelId, setup.tireId);
     }
 
+    this._snapInterpolationState();
     this._syncVisuals(0);
   }
 
@@ -147,6 +174,7 @@ export class VehicleController {
 
   reset(spawnPos = { x: 0, y: 0, z: 0 }, spawnHeading = 0, spawnTrackHint = null) {
     this.physics.reset(spawnPos, spawnHeading, spawnTrackHint);
+    this._snapInterpolationState();
     this._syncVisuals(0);
   }
 
@@ -180,13 +208,69 @@ export class VehicleController {
   }
 
   update(dt, input) {
+    this._prevVis = this._currVis || this._cloneVisualState(this.physics.getVisualState());
     const telemetry = this.physics.update(dt, input);
+    this._currVis = this._cloneVisualState(this.physics.getVisualState());
+    this._lastBrakeInput = input.brake;
     this._syncVisuals(input.brake, dt);
     return telemetry;
   }
 
-  _syncVisuals(brakeInput, dt = 0) {
-    const vis = this.physics.getVisualState();
+  stepFixed(input, substeps = 2) {
+    this._prevVis = this._currVis || this._cloneVisualState(this.physics.getVisualState());
+    const telemetry = this.physics.stepFixed(input, substeps);
+    this._currVis = this._cloneVisualState(this.physics.getVisualState());
+    this._lastBrakeInput = input.brake;
+    return telemetry;
+  }
+
+  /**
+   * Renders smoothly interpolated vehicle visuals between the previous and current 60Hz fixed physics ticks.
+   * Eliminates stroboscopic double-vision / judder on 60Hz/120Hz/144Hz monitors and slow-mo replays!
+   */
+  renderInterpolated(alpha, dt = 0) {
+    const t = Math.max(0, Math.min(1, alpha));
+    const a = this._prevVis;
+    const b = this._currVis;
+    if (!a || !b) {
+      this._syncVisuals(this._lastBrakeInput, dt);
+      return;
+    }
+
+    // Shortest-path angular interpolation for heading across ±PI wrap
+    let dH = b.heading - a.heading;
+    while (dH > Math.PI) dH -= Math.PI * 2;
+    while (dH < -Math.PI) dH += Math.PI * 2;
+
+    const lerp = (u, v) => u + (v - u) * t;
+    const interp = {
+      position: { x: lerp(a.x, b.x), y: lerp(a.y, b.y), z: lerp(a.z, b.z) },
+      heading: a.heading + dH * t,
+      heave: lerp(a.heave, b.heave),
+      groundPitch: lerp(a.groundPitch, b.groundPitch),
+      groundRoll: lerp(a.groundRoll, b.groundRoll),
+      suspPitch: lerp(a.suspPitch, b.suspPitch),
+      suspRoll: lerp(a.suspRoll, b.suspRoll),
+      steerAngle: lerp(a.steerAngle, b.steerAngle),
+      wheelCompressions: {
+        FL: lerp(a.wheelCompressions.FL, b.wheelCompressions.FL),
+        FR: lerp(a.wheelCompressions.FR, b.wheelCompressions.FR),
+        RL: lerp(a.wheelCompressions.RL, b.wheelCompressions.RL),
+        RR: lerp(a.wheelCompressions.RR, b.wheelCompressions.RR),
+      },
+      wheelSpinAngle: {
+        FL: lerp(a.wheelSpinAngle.FL, b.wheelSpinAngle.FL),
+        FR: lerp(a.wheelSpinAngle.FR, b.wheelSpinAngle.FR),
+        RL: lerp(a.wheelSpinAngle.RL, b.wheelSpinAngle.RL),
+        RR: lerp(a.wheelSpinAngle.RR, b.wheelSpinAngle.RR),
+      },
+    };
+
+    this._syncVisuals(this._lastBrakeInput, dt, interp);
+  }
+
+  _syncVisuals(brakeInput, dt = 0, visOverride = null) {
+    const vis = visOverride || this.physics.getVisualState();
     const cat = getCategoryById(this.setup.categoryId);
 
     // World placement & yaw

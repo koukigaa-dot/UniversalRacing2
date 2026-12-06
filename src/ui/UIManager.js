@@ -3,11 +3,13 @@ import { GarageModal } from './GarageModal.js';
 import { HudController } from './HudController.js';
 import { KeyConfigModal } from './KeyConfigModal.js';
 import { MobileControls } from './MobileControls.js';
+import { ReplayModal } from './ReplayModal.js';
 
 export class UIManager {
-  constructor(stateManager, inputManager, handlers) {
+  constructor(stateManager, inputManager, replayManager, handlers) {
     this.state = stateManager;
     this.input = inputManager;
+    this.replay = replayManager;
     this.handlers = handlers;
 
     this.screenTitle = document.getElementById('screen-title');
@@ -46,6 +48,19 @@ export class UIManager {
         });
       }
     );
+    this.replayModal = new ReplayModal(replayManager, {
+      onCloseLibrary: () => this.state.closeModal(),
+      onPlayReplay: (rep) => this.handlers.onPlayReplay?.(rep),
+      onConfirmSave: () => this.handlers.onConfirmSaveReplay?.(),
+      onDiscardSave: () => this.handlers.onDiscardReplay?.(),
+      onCancelSave: () => this.state.closeModal(),
+      onTogglePlayPause: () => this.handlers.onToggleReplayPlayPause?.(),
+      onRestartPlayback: () => this.handlers.onRestartReplay?.(),
+      onCycleSpeed: () => this.handlers.onCycleReplaySpeed?.(),
+      onCycleCamera: () => this.handlers.onCycleCamera?.(),
+      onExitPlayback: () => this.handlers.onExitReplay?.(),
+      onToast: (msg) => this.showToast(msg),
+    });
 
     this._bindTitleButtons();
     this._bindPauseButtons();
@@ -69,6 +84,9 @@ export class UIManager {
     });
     document.getElementById('btn-title-keyconfig').addEventListener('click', () => {
       this.state.openModal('keyconfig');
+    });
+    document.getElementById('btn-title-replays')?.addEventListener('click', () => {
+      this.state.openModal('replays');
     });
   }
 
@@ -179,15 +197,22 @@ export class UIManager {
 
   syncVisibility() {
     const { screen, activeModal } = this.state.getSnapshot();
+    const isReplay = this.replay.isPlaying();
 
     this.screenTitle.classList.toggle('screen-active', screen === 'title');
     this.screenCircuit.classList.toggle('screen-active', screen === 'circuit');
     this.hud.setVisible(screen === 'driving');
-    this.mobileControls.setDrivingVisible(screen === 'driving' && activeModal === null);
+    this.mobileControls.setDrivingVisible(screen === 'driving' && activeModal === null && !isReplay);
 
     this.modalPause.classList.toggle('hidden', activeModal !== 'pause');
     this.garageModal.setVisible(activeModal === 'garage');
     this.keyConfigModal.setVisible(activeModal === 'keyconfig');
+    this.replayModal.setLibraryVisible(activeModal === 'replays');
+    this.replayModal.setSaveDialogVisible(
+      activeModal === 'replay_save',
+      activeModal === 'replay_save' ? this.replay.getRecordingSummary() : null
+    );
+    this.replayModal.setPlaybackBarVisible(screen === 'driving' && isReplay);
 
     if (screen === 'driving' && activeModal === null) {
       if (document.activeElement && document.activeElement !== document.body) {
