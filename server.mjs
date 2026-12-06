@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const BASE_PORT = Number(process.env.PORT) || 8080;
-const SHOULD_OPEN = process.argv.includes('--open');
+const SHOULD_OPEN = process.argv.includes('--open') && process.env.NO_OPEN !== '1';
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
