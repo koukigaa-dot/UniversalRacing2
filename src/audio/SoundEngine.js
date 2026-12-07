@@ -587,7 +587,9 @@ export class SoundEngine {
     const maxBoostBar = aspiration === 'NA' ? 0 : (telemetry.maxBoostBar ?? this.maxBoostBar ?? 0);
     const boostBar = aspiration === 'NA' ? 0 : (telemetry.boostBar ?? 0);
     const aspirationMode = aspiration === 'TB' ? 1 : aspiration === 'SC' ? 2 : 0;
-    const turboSize = turboType === 'low' ? 0 : turboType === 'high' ? 2 : 1;
+    const turboSize =
+      turboType === 'low' ? 0 : turboType === 'ultra_high' ? 3 : turboType === 'high' ? 2 : 1;
+    const chargerCount = Math.max(1, Math.min(4, Math.round(telemetry.chargerCount ?? 1)));
     const doppler = this.dopplerRatio || 1.0;
 
     if (this.workletReady && this.workletNode) {
@@ -605,6 +607,7 @@ export class SoundEngine {
         fanSuctionAmt,
         aspirationMode,
         turboSize,
+        chargerCount,
         boostBar,
         maxBoostBar,
         dopplerRatio: doppler,
@@ -657,14 +660,14 @@ export class SoundEngine {
       this.prevThrottle = throttle;
 
       if (aspiration === 'TB') {
-        const turboBase = turboSize === 0 ? 2400 : turboSize === 2 ? 1700 : 2000;
-        const turboFreq = Math.min(11500, (turboBase + rpmFrac * 3400 + boostBar * 1250) * doppler);
-        const turboLevel = Math.min(0.11, 0.025 + boostBar * 0.042 * (0.4 + 0.6 * throttle));
+        const turboBase = turboSize === 0 ? 2400 : turboSize === 3 ? 1450 : turboSize === 2 ? 1700 : 2000;
+        const turboFreq = Math.min(12500, (turboBase + rpmFrac * 3600 + Math.min(5, boostBar) * 1100) * doppler);
+        const turboLevel = Math.min(0.14, (0.025 + Math.min(4, boostBar) * 0.036) * (1 + (chargerCount - 1) * 0.12) * (0.4 + 0.6 * throttle));
         this.turboOsc.frequency.setTargetAtTime(turboFreq, now, 0.04);
         this.turboGain.gain.setTargetAtTime(turboLevel, now, 0.05);
       } else if (aspiration === 'SC') {
         const scFreq = Math.min(9500, Math.max(180, (rpm / 60) * 14.5 * doppler));
-        const scLevel = Math.min(0.10, (0.02 + 0.065 * throttle) * Math.max(0.3, maxBoostBar / 1.2));
+        const scLevel = Math.min(0.13, (0.02 + 0.065 * throttle) * Math.max(0.3, maxBoostBar / 1.2) * (1 + (chargerCount - 1) * 0.1));
         this.turboOsc.frequency.setTargetAtTime(scFreq, now, 0.015);
         this.turboGain.gain.setTargetAtTime(scLevel, now, 0.025);
       } else {

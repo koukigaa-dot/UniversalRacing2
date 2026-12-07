@@ -617,9 +617,10 @@ export class HudController {
       ctx.fillText(aspiration === 'SC' ? 'S/C' : 'BOOST', cx, cy - 13);
 
       const sign = manifoldBar > 0.005 ? '+' : '';
+      const barText = Math.abs(manifoldBar) >= 9.995 ? manifoldBar.toFixed(1) : manifoldBar.toFixed(2);
       ctx.fillStyle = manifoldBar >= ceilBar * 0.85 ? '#ff5868' : '#ffffff';
-      ctx.font = '700 15px Rajdhani, Inter, sans-serif';
-      ctx.fillText(`${sign}${manifoldBar.toFixed(2)}`, cx, cy + 2);
+      ctx.font = '700 14.5px Rajdhani, Inter, sans-serif';
+      ctx.fillText(`${sign}${barText}`, cx, cy + 2);
 
       ctx.fillStyle = 'rgba(205, 224, 245, 0.82)';
       ctx.font = '700 8.5px Rajdhani, Inter, sans-serif';

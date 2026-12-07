@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import {
   ASPIRATION_TYPES,
   BODY_COLOR_PRESETS,
+  CHARGER_COUNTS,
+  DISP_PER_CYL_MAX,
+  DISP_PER_CYL_MIN,
   DRIVETRAINS,
   ENGINE_LAYOUTS,
   ENGINE_TYPES,
@@ -15,7 +18,9 @@ import {
   createDefaultCarSetup,
   createDefaultGearRatios,
   getCategoryById,
+  getChargerCount,
   getDefaultBoostBar,
+  getEffectiveEngineSpec,
   getEngineById,
   getMaxBoostBar,
   getTireById,
@@ -347,7 +352,7 @@ export class GarageModal {
     const setup = this.state.carSetup;
     const cat = getCategoryById(setup.categoryId);
     const tire = getTireById(setup.tireId);
-    const engine = getEngineById(setup.engineTypeId);
+    const engine = getEffectiveEngineSpec(setup);
     const layout = ENGINE_LAYOUTS.find((l) => l.id === setup.engineLayout) || ENGINE_LAYOUTS[0];
     const dyno = computeEngineDynoCurve(setup);
 
@@ -369,14 +374,16 @@ export class GarageModal {
 
     const asp = setup.aspiration || 'NA';
     const turboType = setup.turboType || 'mid';
+    const chargerCount = getChargerCount(setup);
+    const countSuffix = asp !== 'NA' && chargerCount > 1 ? `×${chargerCount}` : '';
     const boostBar = asp === 'NA' ? 0 : (setup.boostBar || 0);
     if (this.elDynoAsp) {
       this.elDynoAsp.textContent =
         asp === 'NA'
           ? 'NA'
           : asp === 'SC'
-            ? `SC ${boostBar.toFixed(2)} bar`
-            : `TB ${getTurboById(turboType).name.replace('ターボ', '')} ${boostBar.toFixed(2)} bar`;
+            ? `SC${countSuffix} ${boostBar.toFixed(2)} bar`
+            : `TB ${getTurboById(turboType).name.replace('ターボ', '')}${countSuffix} ${boostBar.toFixed(2)} bar`;
     }
 
     const brakePct = Math.round(setup.brakePowerPct ?? 100);
@@ -406,7 +413,7 @@ export class GarageModal {
           <div class="garage-sum-title">エンジン</div>
           ${kvRow('馬力', `${Math.round(dyno.peakPowerPS)}ps@${dyno.peakPowerRpm}rpm`)}
           ${kvRow('トルク', `${dyno.peakTorqueKgfm.toFixed(1)}kgf･m@${dyno.peakTorqueRpm}rpm`)}
-          <div class="garage-sum-slash">${engine.name} / ${asp}</div>
+          <div class="garage-sum-slash">${engine.name} (${(engine.totalDispCC / 1000).toFixed(2)}L) / ${asp}${countSuffix}</div>
         </div>
 
         <div class="garage-sum-group">
@@ -438,9 +445,10 @@ export class GarageModal {
     const isCvt = txType === 'CVT';
     const tcs = TCS_LEVELS.find((t) => t.level === (setup.tcsLevel ?? 2)) || TCS_LEVELS[2];
     const layout = ENGINE_LAYOUTS.find((l) => l.id === setup.engineLayout) || ENGINE_LAYOUTS[0];
-    const engine = getEngineById(setup.engineTypeId);
+    const engine = getEffectiveEngineSpec(setup);
     const asp = setup.aspiration || 'NA';
     const turboType = setup.turboType || 'mid';
+    const chargerCount = getChargerCount(setup);
     const maxBoostBar = getMaxBoostBar(asp, turboType);
     const curBoostBar = asp === 'NA' ? 0 : Math.min(maxBoostBar, Math.max(0.2, setup.boostBar ?? getDefaultBoostBar(asp, turboType)));
     const dfF = Math.min(setup.downforceFront, cat.maxDownforceSetting);
@@ -452,8 +460,8 @@ export class GarageModal {
       asp === 'NA'
         ? 'NA (自然吸気)'
         : asp === 'SC'
-          ? `SC · ${curBoostBar.toFixed(2)} bar`
-          : `TB (${getTurboById(turboType).name.replace('ターボ', '')}) · ${curBoostBar.toFixed(2)} bar`;
+          ? `SC (${chargerCount}基) · ${curBoostBar.toFixed(2)} bar`
+          : `TB (${getTurboById(turboType).name.replace('ターボ', '')} ×${chargerCount}) · ${curBoostBar.toFixed(2)} bar`;
 
     const partitions = [
       {
@@ -495,6 +503,7 @@ export class GarageModal {
         items: [
           { id: 'engineLayout', label: 'エンジン搭載レイアウト', valueHtml: `${layout.name}` },
           { id: 'engineType', label: 'エンジン形式', valueHtml: `[${engine.id}] ${engine.name}` },
+          { id: 'dispPerCyl', label: '1気筒当たり排気量', valueHtml: `${engine.dispPerCyl} cc (${(engine.totalDispCC / 1000).toFixed(2)} L)` },
           { id: 'aspiration', label: '吸気形式・過給器', valueHtml: aspValueText },
           { id: 'revLimit', label: 'レブリミット', valueHtml: `${Math.min(setup.revLimit, engine.maxRevLimit).toLocaleString()} rpm` },
           { id: 'maxTorque', label: 'ベース最大トルク (NA基準)', valueHtml: `${setup.maxTorque} kgf･m` },
@@ -546,7 +555,7 @@ export class GarageModal {
   _renderDropdownContent(itemId, setup) {
     const cat = getCategoryById(setup.categoryId);
     const maxDf = cat.maxDownforceSetting;
-    const engine = getEngineById(setup.engineTypeId);
+    const engine = getEffectiveEngineSpec(setup);
     const txType = setup.transmissionType || 'SCT';
     const isCvt = txType === 'CVT';
     const vSpec = getVehicleVisualSpec(setup.categoryId);
@@ -753,16 +762,30 @@ export class GarageModal {
               (e) => `
               <button type="button" class="choice-btn ${e.id === setup.engineTypeId ? 'active' : ''}" data-engine="${e.id}">
                 <strong>[${e.id}] ${e.name}</strong>
-                <small>${(e.totalDispCC / 1000).toFixed(2)}L · 上限 ${e.maxRevLimit.toLocaleString()} rpm</small>
+                <small>標準 ${e.dispPerCyl}cc/気筒 (${(e.totalDispCC / 1000).toFixed(2)}L) · 上限 ${e.maxRevLimit.toLocaleString()} rpm</small>
               </button>`
             ).join('')}
+          </div>`;
+
+      case 'dispPerCyl':
+        return `
+          <div class="garage-dropdown-subhead">
+            <span>小排気量ほど高回転型 / 大排気量ほど大トルク型に変化</span>
+            <strong id="garage-disp-preview">総排気量 ${(engine.totalDispCC / 1000).toFixed(2)}L · 上限 ${engine.maxRevLimit.toLocaleString()}rpm / ${engine.maxTorqueLimit}kgf･m</strong>
+          </div>
+          <div class="slider-row">
+            <span>1気筒当たり排気量 (${engine.cylinders}気筒)</span>
+            <input type="range" id="sl-disp-cyl" min="${DISP_PER_CYL_MIN}" max="${DISP_PER_CYL_MAX}" step="10" value="${engine.dispPerCyl}" />
+            <span class="slider-val" id="val-disp-cyl">${engine.dispPerCyl} cc</span>
           </div>`;
 
       case 'aspiration': {
         const asp = setup.aspiration || 'NA';
         const turboType = setup.turboType || 'mid';
+        const chargerCount = getChargerCount(setup);
         const maxBoostBar = getMaxBoostBar(asp, turboType);
         const curBoostBar = asp === 'NA' ? 0 : Math.min(maxBoostBar, Math.max(0.2, setup.boostBar ?? getDefaultBoostBar(asp, turboType)));
+        const boostStep = maxBoostBar > 3.0 ? '0.10' : '0.05';
         return `
           <div class="option-grid-3">
             ${ASPIRATION_TYPES.map(
@@ -778,9 +801,9 @@ export class GarageModal {
               ? `
             <div class="garage-dropdown-subhead" style="margin-top:4px;">
               <span>ターボチャージャー特性</span>
-              <strong>低 1.20 / 中 2.00 / 高 3.00 bar</strong>
+              <strong>低 1.2 / 中 2.0 / 高 3.0 / 超高回転 10.0 bar</strong>
             </div>
-            <div class="option-grid-3">
+            <div class="option-grid-2">
               ${TURBO_TYPES.map(
                 (t) => `
                 <button type="button" class="choice-btn ${t.id === turboType ? 'active' : ''}" data-turbotype="${t.id}">
@@ -794,9 +817,22 @@ export class GarageModal {
           ${
             asp !== 'NA'
               ? `
+            <div class="garage-dropdown-subhead" style="margin-top:4px;">
+              <span>過給器搭載数（1基〜4基）</span>
+              <strong>多基化でスプール応答・高回転充填効率アップ</strong>
+            </div>
+            <div class="option-grid-4">
+              ${CHARGER_COUNTS.map(
+                (c) => `
+                <button type="button" class="choice-btn ${c.count === chargerCount ? 'active' : ''}" data-chargercount="${c.count}">
+                  <strong>${c.name}</strong>
+                  <small>${c.desc}</small>
+                </button>`
+              ).join('')}
+            </div>
             <div class="slider-row" style="border-top:1px solid rgba(255,255,255,0.08);padding-top:8px;">
               <span>ブースト圧 (上限 ${maxBoostBar.toFixed(2)} bar)</span>
-              <input type="range" id="sl-boost" min="0.20" max="${maxBoostBar.toFixed(2)}" step="0.05" value="${curBoostBar.toFixed(2)}" />
+              <input type="range" id="sl-boost" min="0.20" max="${maxBoostBar.toFixed(2)}" step="${boostStep}" value="${curBoostBar.toFixed(2)}" />
               <span class="slider-val" id="val-boost">${curBoostBar.toFixed(2)} bar</span>
             </div>`
               : `<div class="aspiration-note">自然吸気（NA）：過給なし（0.00 bar）。ラグゼロのダイレクトなレスポンス。</div>`
@@ -1055,12 +1091,50 @@ export class GarageModal {
           const nextEng = getEngineById(btn.dataset.engine);
           this.state.updateCarSetup({
             engineTypeId: nextEng.id,
+            dispPerCyl: nextEng.dispPerCyl,
             revLimit: nextEng.defaultRevLimit,
             maxTorque: nextEng.defaultTorque,
           });
           this.render();
         });
       });
+    } else if (id === 'dispPerCyl') {
+      this._bindSlider(
+        'sl-disp-cyl',
+        'val-disp-cyl',
+        (v) => {
+          const nextDisp = Math.round(Number(v));
+          const cur = this.state.carSetup;
+          const prevSpec = getEffectiveEngineSpec(cur);
+          const nextSpec = getEffectiveEngineSpec(cur.engineTypeId, nextDisp);
+          // Scale current torque proportionally with displacement while keeping revLimit cleanly within new ceiling
+          const tqRatio = prevSpec.maxTorqueLimit > 0 ? cur.maxTorque / prevSpec.maxTorqueLimit : 0.68;
+          const nextTorque = Math.round(
+            Math.max(nextSpec.minTorqueLimit, Math.min(nextSpec.maxTorqueLimit, nextSpec.maxTorqueLimit * tqRatio))
+          );
+          const revRatio = prevSpec.maxRevLimit > 0 ? cur.revLimit / prevSpec.maxRevLimit : 0.85;
+          const nextRev = Math.round(
+            Math.max(5000, Math.min(nextSpec.maxRevLimit, nextSpec.maxRevLimit * revRatio)) / 100
+          ) * 100;
+
+          this.state.updateCarSetup({
+            dispPerCyl: nextDisp,
+            revLimit: nextRev,
+            maxTorque: nextTorque,
+          });
+          const s = this.state.carSetup;
+          const eff = getEffectiveEngineSpec(s);
+          const prevEl = document.getElementById('garage-disp-preview');
+          if (prevEl) {
+            prevEl.textContent = `総排気量 ${(eff.totalDispCC / 1000).toFixed(2)}L · 上限 ${eff.maxRevLimit.toLocaleString()}rpm / ${eff.maxTorqueLimit}kgf･m`;
+          }
+          this._setItemValueText('dispPerCyl', `${eff.dispPerCyl} cc (${(eff.totalDispCC / 1000).toFixed(2)} L)`);
+          this._setItemValueText('revLimit', `${s.revLimit.toLocaleString()} rpm`);
+          this._setItemValueText('maxTorque', `${s.maxTorque} kgf･m`);
+          this._updateOverview();
+        },
+        (v) => `${Math.round(Number(v))} cc`
+      );
     } else if (id === 'aspiration') {
       this.bodyEl.querySelectorAll('[data-aspiration]').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -1085,6 +1159,13 @@ export class GarageModal {
           this.render();
         });
       });
+      this.bodyEl.querySelectorAll('[data-chargercount]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const count = Math.max(1, Math.min(4, Number(btn.dataset.chargercount) || 1));
+          this.state.updateCarSetup({ chargerCount: count });
+          this.render();
+        });
+      });
       if ((setup.aspiration || 'NA') !== 'NA') {
         this._bindSlider(
           'sl-boost',
@@ -1093,10 +1174,11 @@ export class GarageModal {
             const val = Number(v);
             this.state.updateCarSetup({ boostBar: val });
             const s = this.state.carSetup;
+            const cCount = getChargerCount(s);
             const label =
               s.aspiration === 'SC'
-                ? `SC · ${val.toFixed(2)} bar`
-                : `TB (${getTurboById(s.turboType).name.replace('ターボ', '')}) · ${val.toFixed(2)} bar`;
+                ? `SC (${cCount}基) · ${val.toFixed(2)} bar`
+                : `TB (${getTurboById(s.turboType).name.replace('ターボ', '')} ×${cCount}) · ${val.toFixed(2)} bar`;
             this._setItemValueText('aspiration', label);
             this._updateOverview();
           },

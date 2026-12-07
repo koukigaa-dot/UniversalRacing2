@@ -2,7 +2,8 @@ import {
   DRIVETRAINS,
   ENGINE_LAYOUTS,
   getCategoryById,
-  getEngineById,
+  getChargerCount,
+  getEffectiveEngineSpec,
   getTransmissionById,
   getWeatherById,
 } from '../config/defaults.js';
@@ -699,7 +700,7 @@ export class VehiclePhysics {
   }
 
   getTelemetry(input) {
-    const engineSpec = getEngineById(this.setup.engineTypeId);
+    const engineSpec = getEffectiveEngineSpec(this.setup);
     const speedMs = Math.hypot(this.vxWorld, this.vzWorld);
     const totalDfKg = (this.frontDownforceN + this.rearDownforceN) / 9.80665;
 
@@ -728,7 +729,7 @@ export class VehiclePhysics {
       theoreticalTopKmh,
       rpm: this.engine.rpm,
       revLimit: this.setup.revLimit,
-      maxRpmScale: Math.ceil((engineSpec.maxRevLimit + 1000) / 1000) * 1000,
+      maxRpmScale: Math.ceil((Math.max(engineSpec.maxRevLimit, this.setup.revLimit) + 1000) / 1000) * 1000,
       gear: this.engine.gear,
       transmissionType: this.setup.transmissionType || 'SCT',
       shiftMode: (this.setup.transmissionType === 'CVT') ? 'AT' : this.setup.shiftMode,
@@ -747,6 +748,7 @@ export class VehiclePhysics {
       maxBoostBar: this.setup.boostBar || 0,
       aspiration: this.setup.aspiration || 'NA',
       turboType: this.setup.turboType || 'mid',
+      chargerCount: getChargerCount(this.setup),
       throttle: input.throttle,
       brake: input.brake,
       handbrake: input.handbrake,

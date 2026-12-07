@@ -219,6 +219,16 @@ export const ASPIRATION_TYPES = [
   { id: 'SC', name: 'SC（スーパーチャージャー）', short: 'SC', desc: 'クランク直結でラグゼロ・低回転から極太トルク' },
 ];
 
+export const DISP_PER_CYL_MIN = 200;
+export const DISP_PER_CYL_MAX = 1200;
+
+export const CHARGER_COUNTS = [
+  { count: 1, name: 'シングル (1基)', short: '×1', desc: '単基構成・標準レスポンス' },
+  { count: 2, name: 'ツイン (2基)', short: '×2', desc: 'レスポンス・過給効率アップ' },
+  { count: 3, name: 'トリプル (3基)', short: '×3', desc: '多段並列過給・全域パワー強化' },
+  { count: 4, name: 'クワッド (4基)', short: '×4', desc: '4基並列・極限の立ち上がりと高回転出力' },
+];
+
 export const TURBO_TYPES = [
   {
     id: 'low',
@@ -261,6 +271,20 @@ export const TURBO_TYPES = [
     spoolUpRate: 2.8,
     spoolDownRate: 4.5,
     desc: '大型タービンで高回転域に爆発的パワー（最大 3.00 bar）',
+  },
+  {
+    id: 'ultra_high',
+    name: '超高回転型ターボ',
+    short: 'ULTRA',
+    maxBoostBar: 10.0,
+    defaultBoostBar: 4.50,
+    spoolStartFrac: 0.46,
+    fullBoostFrac: 0.78,
+    topEndDecayStart: 0.99,
+    topEndRetain: 1.00,
+    spoolUpRate: 1.85,
+    spoolDownRate: 3.8,
+    desc: '超巨大タービンで高回転域に異次元の過給（最大 10.00 bar）',
   },
 ];
 
@@ -635,8 +659,60 @@ export function getEngineById(engineId) {
   return ENGINE_TYPES.find((e) => e.id === engineId) || ENGINE_TYPES[0];
 }
 
+/**
+ * Computes effective engine limits & displacement characteristics given a custom per-cylinder displacement (cc).
+ * Smaller per-cylinder displacement => lighter reciprocating mass => higher rev ceiling & higher-RPM peak;
+ * Larger per-cylinder displacement => greater total displacement => higher torque ceiling & stronger low-end.
+ */
+export function getEffectiveEngineSpec(setupOrEngineId, dispPerCylOverride = null) {
+  const isObj = setupOrEngineId && typeof setupOrEngineId === 'object';
+  const base = getEngineById(isObj ? setupOrEngineId.engineTypeId : setupOrEngineId);
+  const rawDisp = dispPerCylOverride !== null ? dispPerCylOverride : (isObj ? setupOrEngineId.dispPerCyl : base.dispPerCyl);
+  const dispPerCyl = Math.round(
+    Math.max(DISP_PER_CYL_MIN, Math.min(DISP_PER_CYL_MAX, Number.isFinite(Number(rawDisp)) ? Number(rawDisp) : base.dispPerCyl))
+  );
+  const totalDispCC = Math.round(dispPerCyl * base.cylinders);
+
+  // Preserve exact legacy values when dispPerCyl === base.dispPerCyl
+  const isDefaultDisp = dispPerCyl === base.dispPerCyl;
+  const revScale = Math.pow(base.dispPerCyl / dispPerCyl, 0.38);
+  const maxRevLimit = isDefaultDisp
+    ? base.maxRevLimit
+    : Math.max(5500, Math.min(20000, Math.round((base.maxRevLimit * revScale) / 100) * 100));
+  const defaultRevLimit = isDefaultDisp
+    ? base.defaultRevLimit
+    : Math.max(5000, Math.min(maxRevLimit, Math.round((base.defaultRevLimit * revScale) / 100) * 100));
+
+  const maxTorqueLimit = isDefaultDisp
+    ? base.maxTorqueLimit
+    : Math.max(12, Math.round((totalDispCC / 1000) * 16.5 * base.torqueFactor));
+  const minTorqueLimit = Math.max(6, Math.round(maxTorqueLimit * 0.25));
+  const defaultTorque = Math.round(maxTorqueLimit * 0.68);
+
+  const dispDelta = (dispPerCyl - base.dispPerCyl) / 400;
+  const naPeakTorqueFrac = Math.max(0.35, Math.min(0.86, base.naPeakTorqueFrac - dispDelta * 0.18));
+
+  return {
+    ...base,
+    dispPerCyl,
+    totalDispCC,
+    maxRevLimit,
+    defaultRevLimit,
+    minTorqueLimit,
+    maxTorqueLimit,
+    defaultTorque,
+    naPeakTorqueFrac,
+  };
+}
+
 export function getTurboById(turboId) {
   return TURBO_TYPES.find((t) => t.id === turboId) || TURBO_TYPES[1];
+}
+
+export function getChargerCount(setup) {
+  const n = Math.round(Number(setup?.chargerCount ?? 1));
+  if (!Number.isFinite(n)) return 1;
+  return Math.max(1, Math.min(4, n));
 }
 
 export function getTransmissionById(txId) {
@@ -667,13 +743,13 @@ function smoothStep(edge0, edge1, x) {
 export function computeBaseNATorqueNorm(engineSpec, rpmFrac) {
   const f = Math.max(0, Math.min(1.06, rpmFrac));
   const disp = engineSpec.dispPerCyl || 500;
-  // Normalize displacement across [500cc .. 900cc] -> [0 .. 1]
-  const dispT = Math.max(0, Math.min(1, (disp - 500) / 400));
+  // Normalize displacement across [250cc .. 1100cc] -> [0 .. 1]
+  const dispT = Math.max(0, Math.min(1, (disp - 350) / 650));
   const peakPos = engineSpec.naPeakTorqueFrac ?? (0.77 - 0.32 * dispT);
 
   // Larger cylinders fill better at low RPM; small high-rev cylinders come "on cam" higher up
-  const lowFloor = 0.50 + 0.26 * dispT;
-  const highEndDrop = 0.14 + 0.24 * dispT; // 500cc holds ~86% at redline; 900cc tapers to ~62%
+  const lowFloor = 0.46 + 0.30 * dispT;
+  const highEndDrop = 0.12 + 0.26 * dispT;
 
   let ve;
   if (f <= peakPos) {
@@ -695,6 +771,7 @@ export function computeBaseNATorqueNorm(engineSpec, rpmFrac) {
 
 /**
  * Steady-state target boost pressure (bar) at full throttle for a given setup & RPM.
+ * Multi-charger setups (1..4 units) broaden the spool band and sustain top-end boost pressure.
  */
 export function computeTargetBoostBar(setup, rpm) {
   const asp = setup.aspiration || 'NA';
@@ -705,18 +782,25 @@ export function computeTargetBoostBar(setup, rpm) {
   const f = Math.max(0, Math.min(1.05, (rpm - idleRpm) / Math.max(1000, revLimit - idleRpm)));
   const maxBar = getMaxBoostBar(asp, setup.turboType);
   const setBar = Math.max(0, Math.min(maxBar, Number(setup.boostBar ?? getDefaultBoostBar(asp, setup.turboType))));
+  const count = getChargerCount(setup);
+  const multiBonus = count - 1; // 0 .. 3
 
   if (asp === 'SC') {
     const sc = SUPERCHARGER_SPEC;
-    const ramp = sc.idleBoostRatio + (1 - sc.idleBoostRatio) * smoothStep(0.0, sc.fullBoostFrac, f);
-    const highFade = 1.0 - (1.0 - sc.topEndRetain) * smoothStep(sc.parasiticStartFrac, 1.0, f);
+    const fullFrac = Math.max(0.14, sc.fullBoostFrac - multiBonus * 0.04);
+    const topRetain = Math.min(0.99, sc.topEndRetain + multiBonus * 0.04);
+    const ramp = sc.idleBoostRatio + (1 - sc.idleBoostRatio) * smoothStep(0.0, fullFrac, f);
+    const highFade = 1.0 - (1.0 - topRetain) * smoothStep(sc.parasiticStartFrac, 1.0, f);
     return setBar * ramp * highFade;
   }
 
-  // Turbocharger (low / mid / high)
+  // Turbocharger (low / mid / high / ultra_high), parallel/sequential multi-turbo support (1..4 units)
   const tb = getTurboById(setup.turboType);
-  const spool = 0.04 + 0.96 * smoothStep(tb.spoolStartFrac, tb.fullBoostFrac, f);
-  const topFade = 1.0 - (1.0 - tb.topEndRetain) * smoothStep(tb.topEndDecayStart, 1.0, f);
+  const spoolStart = Math.max(0.04, tb.spoolStartFrac - multiBonus * 0.035);
+  const fullBoost = Math.max(spoolStart + 0.12, tb.fullBoostFrac - multiBonus * 0.045);
+  const topRetain = Math.min(1.0, tb.topEndRetain + multiBonus * 0.05);
+  const spool = 0.04 + 0.96 * smoothStep(spoolStart, fullBoost, f);
+  const topFade = 1.0 - (1.0 - topRetain) * smoothStep(tb.topEndDecayStart, 1.0, f);
   return setBar * spool * topFade;
 }
 
@@ -725,22 +809,25 @@ export function computeTargetBoostBar(setup, rpm) {
  * Shared by both EngineModel.js (live driving physics) and GarageModal.js (dyno curve chart).
  */
 export function computeEngineOutputAtRpm(setup, rpm, actualBoostBar = null) {
-  const eng = getEngineById(setup.engineTypeId);
+  const eng = getEffectiveEngineSpec(setup);
   const revLimit = Math.max(4000, setup.revLimit || eng.defaultRevLimit);
   const idleRpm = 1000;
   const f = Math.max(0, Math.min(1.06, (rpm - idleRpm) / Math.max(1000, revLimit - idleRpm)));
   const asp = setup.aspiration || 'NA';
+  const count = getChargerCount(setup);
+  // Multi-charger efficiency gain: improved volumetric flow & charge density across 1..4 chargers
+  const chargerEffMult = 1 + (count - 1) * 0.12;
 
   const naNorm = computeBaseNATorqueNorm(eng, f);
   const boostBar = actualBoostBar !== null ? Math.max(0, actualBoostBar) : computeTargetBoostBar(setup, rpm);
 
   let boostMult = 1.0;
   if (asp === 'TB') {
-    // Lower static compression off-boost (0.94), strong real-world manifold pressure torque gain (+72%/bar)
-    boostMult = 0.94 + boostBar * 0.72;
+    // Lower static compression off-boost (0.94), strong real-world manifold pressure torque gain (+72%/bar * charger efficiency)
+    boostMult = 0.94 + boostBar * 0.72 * chargerEffMult;
   } else if (asp === 'SC') {
-    // Belt-driven crank supercharger: immediate low-end gain (+64%/bar) with minor high-RPM parasitic drag
-    boostMult = 0.96 + boostBar * 0.64 - 0.045 * f * f;
+    // Belt-driven crank supercharger: immediate low-end gain (+64%/bar * charger efficiency) with minor high-RPM parasitic drag
+    boostMult = 0.96 + boostBar * 0.64 * chargerEffMult - 0.045 * f * f;
   }
 
   const torqueKgfm = Math.max(1, (setup.maxTorque || eng.defaultTorque) * naNorm * boostMult);
@@ -752,7 +839,7 @@ export function computeEngineOutputAtRpm(setup, rpm, actualBoostBar = null) {
  * Computes full steady-state WOT dyno sweep [1000 rpm .. revLimit] + exact peak torque & peak horsepower.
  */
 export function computeEngineDynoCurve(setup, steps = 88) {
-  const eng = getEngineById(setup.engineTypeId);
+  const eng = getEffectiveEngineSpec(setup);
   const minRpm = 1000;
   const maxRpm = Math.max(4000, Math.round(setup.revLimit || eng.defaultRevLimit));
   const points = [];
@@ -1055,8 +1142,10 @@ export function createDefaultCarSetup(categoryId = 'sports') {
 
     engineLayout: cat.defaultLayout, // 'front' | 'middle' | 'rear'
     engineTypeId: engine.id,
+    dispPerCyl: engine.dispPerCyl, // customizable 200..1200 cc per cylinder
     aspiration, // 'NA' | 'TB' | 'SC'
-    turboType, // 'low' | 'mid' | 'high'
+    turboType, // 'low' | 'mid' | 'high' | 'ultra_high'
+    chargerCount: preset.chargerCount ?? 1, // 1..4 forced induction units
     boostBar,
     revLimit,
     maxTorque,
@@ -1086,7 +1175,9 @@ export function sanitizeCarSetup(categoryId, rawSetup = null) {
   }
 
   const merged = { ...defaults, ...rawSetup, categoryId: cat.id };
-  const engine = getEngineById(merged.engineTypeId);
+  const baseEngine = getEngineById(merged.engineTypeId);
+  const dispPerCyl = Math.round(clampNum(merged.dispPerCyl, DISP_PER_CYL_MIN, DISP_PER_CYL_MAX, baseEngine.dispPerCyl));
+  const engine = getEffectiveEngineSpec(baseEngine.id, dispPerCyl);
   const tire = getTireById(merged.tireId);
   const wheel = WHEEL_DESIGNS.find((w) => w.id === merged.wheelId) || WHEEL_DESIGNS[0];
   const drivetrain = DRIVETRAINS.find((d) => d.id === merged.drivetrain)?.id || defaults.drivetrain;
@@ -1103,6 +1194,7 @@ export function sanitizeCarSetup(categoryId, rawSetup = null) {
 
   const aspiration = ASPIRATION_TYPES.find((a) => a.id === merged.aspiration)?.id || defaults.aspiration;
   const turboType = TURBO_TYPES.find((t) => t.id === merged.turboType)?.id || defaults.turboType;
+  const chargerCount = Math.round(clampNum(merged.chargerCount, 1, 4, defaults.chargerCount));
   const maxBoost = getMaxBoostBar(aspiration, turboType);
   const defaultBoost = getDefaultBoostBar(aspiration, turboType);
   const boostBar = aspiration === 'NA'
@@ -1128,8 +1220,10 @@ export function sanitizeCarSetup(categoryId, rawSetup = null) {
 
     engineLayout,
     engineTypeId: engine.id,
+    dispPerCyl,
     aspiration,
     turboType,
+    chargerCount,
     boostBar,
     revLimit: clampNum(merged.revLimit, 5000, engine.maxRevLimit, engine.defaultRevLimit),
     maxTorque: clampNum(merged.maxTorque, engine.minTorqueLimit, engine.maxTorqueLimit, engine.defaultTorque),

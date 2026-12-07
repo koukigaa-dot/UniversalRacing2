@@ -631,7 +631,8 @@ class GameApp {
     } else {
       const targetB = computeTargetBoostBar(st.setup, rpm) * (throttle > 0.05 ? Math.pow(throttle, 0.72) : 0);
       const spec = st.aspiration === 'TB' ? getTurboById(st.turboType) : SUPERCHARGER_SPEC;
-      const rate = targetB >= st.liveBoostBar ? spec.spoolUpRate : spec.spoolDownRate;
+      const chargerCount = Math.max(1, Math.min(4, Math.round(st.setup?.chargerCount ?? 1)));
+      const rate = targetB >= st.liveBoostBar ? spec.spoolUpRate * (1 + (chargerCount - 1) * 0.20) : spec.spoolDownRate;
       st.liveBoostBar += (targetB - st.liveBoostBar) * Math.min(1, dt * rate);
     }
 
@@ -645,6 +646,7 @@ class GameApp {
         maxSlipUtil: 0,
         aspiration: st.aspiration,
         turboType: st.turboType,
+        chargerCount: st.setup?.chargerCount ?? 1,
         boostBar: st.liveBoostBar,
         maxBoostBar: st.maxBoostBar,
       },

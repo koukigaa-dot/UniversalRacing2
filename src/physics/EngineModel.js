@@ -4,7 +4,8 @@ import {
   computeEngineOutputAtRpm,
   computeHorsepowerPS,
   computeTargetBoostBar,
-  getEngineById,
+  getChargerCount,
+  getEffectiveEngineSpec,
   getTransmissionById,
   getTurboById,
 } from '../config/defaults.js';
@@ -22,7 +23,7 @@ import {
 export class EngineModel {
   constructor(setup) {
     this.setup = setup;
-    this.engineSpec = getEngineById(setup.engineTypeId);
+    this.engineSpec = getEffectiveEngineSpec(setup);
     this.txSpec = getTransmissionById(setup.transmissionType);
     this.peakPowerRpm = computeEngineDynoCurve(setup, 48).peakPowerRpm;
     this.idleRpm = 1000;
@@ -41,7 +42,7 @@ export class EngineModel {
 
   applySetup(setup) {
     this.setup = setup;
-    this.engineSpec = getEngineById(setup.engineTypeId);
+    this.engineSpec = getEffectiveEngineSpec(setup);
     this.txSpec = getTransmissionById(setup.transmissionType);
     this.peakPowerRpm = computeEngineDynoCurve(setup, 48).peakPowerRpm;
     if (this.txSpec.id === 'CVT') {
@@ -246,11 +247,13 @@ export class EngineModel {
       const wotTargetBoost = computeTargetBoostBar(this.setup, this.rpm);
       const loadDemand = effectiveThrottle > 0.03 ? Math.pow(effectiveThrottle, 0.72) : 0;
       const targetBoost = this.revLimiterActive ? wotTargetBoost * 0.45 : wotTargetBoost * loadDemand;
-      let upRate = SUPERCHARGER_SPEC.spoolUpRate;
+      const count = getChargerCount(this.setup);
+      const spoolResponseMult = 1 + (count - 1) * 0.20;
+      let upRate = SUPERCHARGER_SPEC.spoolUpRate * spoolResponseMult;
       let downRate = SUPERCHARGER_SPEC.spoolDownRate;
       if (asp === 'TB') {
         const tb = getTurboById(this.setup.turboType);
-        upRate = tb.spoolUpRate;
+        upRate = tb.spoolUpRate * spoolResponseMult;
         downRate = tb.spoolDownRate;
       }
       const rate = targetBoost >= this.currentBoostBar ? upRate : downRate;

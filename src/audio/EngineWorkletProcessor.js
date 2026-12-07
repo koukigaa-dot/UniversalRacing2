@@ -302,9 +302,10 @@ export class EngineWorkletCore {
     if (Number.isFinite(msg.gearboxWhineAmt)) this.gearboxWhineAmt = clamp(msg.gearboxWhineAmt, 0, 1);
     if (Number.isFinite(msg.fanSuctionAmt)) this.fanSuctionAmt = clamp(msg.fanSuctionAmt, 0, 1);
     if (Number.isFinite(msg.aspirationMode)) this.aspirationMode = msg.aspirationMode | 0;
-    if (Number.isFinite(msg.turboSize)) this.turboSize = clamp(msg.turboSize | 0, 0, 2);
-    if (Number.isFinite(msg.boostBar)) this.targetBoostBar = clamp(msg.boostBar, 0, 3.5);
-    if (Number.isFinite(msg.maxBoostBar)) this.maxBoostBar = clamp(msg.maxBoostBar, 0, 3.5);
+    if (Number.isFinite(msg.turboSize)) this.turboSize = clamp(msg.turboSize | 0, 0, 3);
+    if (Number.isFinite(msg.chargerCount)) this.chargerCount = clamp(msg.chargerCount | 0, 1, 4);
+    if (Number.isFinite(msg.boostBar)) this.targetBoostBar = clamp(msg.boostBar, 0, 10.5);
+    if (Number.isFinite(msg.maxBoostBar)) this.maxBoostBar = clamp(msg.maxBoostBar, 0, 10.5);
     if (Number.isFinite(msg.dopplerRatio)) {
       this.targetDoppler = clamp(msg.dopplerRatio, 0.55, 1.85);
       if (msg.snapDoppler) this.dopplerRatio = this.targetDoppler;
@@ -607,31 +608,32 @@ export class EngineWorkletCore {
       if (aspMode === 1) {
         // TURBOCHARGER: boost-driven turbine spool whine + pressurized air whoosh + lift-off BOV flutter!
         const prevBoost = this.turboBoost;
-        const boostScale = clamp(this.liveBoostBar / 1.4, 0, 2.2);
+        const boostScale = clamp(this.liveBoostBar / 1.4, 0, 3.6);
         this.turboBoost += (boostScale - this.turboBoost) * (12 * invSr);
+        const multiAmt = 1 + ((this.chargerCount || 1) - 1) * 0.14;
 
         // Trigger unmistakable Blow-Off Valve flutter ("psshhh / stu-tu-tu") on sudden throttle lift under boost!
         if (prevBoost > 0.22 && thr < 0.12 && this.bovEnv < 0.08) {
-          this.bovEnv = clamp(0.28 + prevBoost * 0.52, 0.25, 1.05);
+          this.bovEnv = clamp((0.28 + prevBoost * 0.45) * multiAmt, 0.25, 1.35);
           this.bovFlutterPhase = 0;
         }
 
-        // Turbine pitch profile differs clearly by Low / Mid / High turbo housing size + Doppler shift
-        const baseHz = this.turboSize === 0 ? 2550 : this.turboSize === 2 ? 1750 : 2100;
-        const spanHz = this.turboSize === 0 ? 3400 : this.turboSize === 2 ? 4850 : 3950;
-        const turboHz = clamp((baseHz + Math.min(1.6, this.turboBoost) * spanHz * 0.68 + rpmFrac * 1350) * dop, 650, 12500);
+        // Turbine pitch profile differs clearly by Low / Mid / High / Ultra-High turbo housing size + Doppler shift
+        const baseHz = this.turboSize === 0 ? 2550 : this.turboSize === 3 ? 1450 : this.turboSize === 2 ? 1750 : 2100;
+        const spanHz = this.turboSize === 0 ? 3400 : this.turboSize === 3 ? 6200 : this.turboSize === 2 ? 4850 : 3950;
+        const turboHz = clamp((baseHz + Math.min(2.4, this.turboBoost) * spanHz * 0.62 + rpmFrac * 1450) * dop, 650, 13500);
         this.turboPhase += turboHz * invSr;
         if (this.turboPhase >= 1) this.turboPhase -= 1;
 
         const turbineTone = Math.sin(this.turboPhase * TWO_PI) * 0.72 + Math.sin(this.turboPhase * TWO_PI * 2.008) * 0.28;
-        const boostPresence = clamp(this.turboBoost * (0.45 + 0.55 * thr), 0, 1.6);
-        const turboWhoosh = this.svfBov.processBP(white) * boostPresence * 0.09;
-        fiSig = turbineTone * boostPresence * 0.082 + turboWhoosh;
+        const boostPresence = clamp(this.turboBoost * (0.45 + 0.55 * thr) * multiAmt, 0, 2.0);
+        const turboWhoosh = this.svfBov.processBP(white) * boostPresence * 0.095;
+        fiSig = turbineTone * boostPresence * 0.085 + turboWhoosh;
 
         if (this.bovEnv > 0.002) {
-          // Big high-RPM turbo flutters slower & deeper ("stu-tu-tu"); small low-RPM turbo gives crisp fast release
-          const flutterHz = this.turboSize === 0 ? 24.0 : this.turboSize === 2 ? 13.5 : 17.5;
-          const bovDecay = this.turboSize === 0 ? 11.0 : this.turboSize === 2 ? 5.6 : 7.8;
+          // Big high/ultra-high turbo flutters slower & deeper ("stu-tu-tu"); small low-RPM turbo gives crisp fast release
+          const flutterHz = this.turboSize === 0 ? 24.0 : this.turboSize === 3 ? 10.5 : this.turboSize === 2 ? 13.5 : 17.5;
+          const bovDecay = this.turboSize === 0 ? 11.0 : this.turboSize === 3 ? 4.4 : this.turboSize === 2 ? 5.6 : 7.8;
           this.bovFlutterPhase += flutterHz * invSr;
           const flutter = 0.25 + 0.75 * Math.pow(0.5 + 0.5 * Math.sin(this.bovFlutterPhase * TWO_PI), 1.6);
           fiSig += this.svfBov.processBP(white) * this.bovEnv * flutter * 0.72;
