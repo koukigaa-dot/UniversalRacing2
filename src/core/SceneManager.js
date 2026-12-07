@@ -66,6 +66,13 @@ export class SceneManager {
     this.tvChaseUp = new THREE.Vector3(0, 1, 0);
     this.tvChasePos = new THREE.Vector3();
     this.tvShakeTime = 0;
+    this.tvObstacleScale = 1;
+    this.tvOccludedTimer = 0;
+    this.tvOcclusionCheckAccum = 0;
+    this.tvSmoothExtraLift = 0;
+    this.sampleTerrainY = null;
+    this.cameraObstacleMeshes = [];
+    this.tvRaycaster = new THREE.Raycaster();
     this.replayFollowPhase = 0;
 
     // 3D spatial audio listener tracking (camera velocity & cut detection for clean Doppler shift)
@@ -137,6 +144,24 @@ export class SceneManager {
     this.tvCamAnchorIdx = -1;
     this.environmentGroup = buildCircuitSceneGroup(trackData, circuitMeta);
     this.scene.add(this.environmentGroup);
+
+    // Cache terrain height sampler & solid trackside obstacle meshes for smooth ground clearance & zero-clipping TV cams
+    this.environmentGroup.updateMatrixWorld(true);
+    this.sampleTerrainY = this.environmentGroup.userData?.sampleTerrainY || null;
+    this.cameraObstacleMeshes = [];
+    const isExcluded = (obj) => {
+      let cur = obj;
+      while (cur && cur !== this.environmentGroup) {
+        if (cur.userData?.isTerrain || cur.userData?.isRoadSurface) return true;
+        cur = cur.parent;
+      }
+      return false;
+    };
+    this.environmentGroup.traverse((child) => {
+      if (child.isMesh && !isExcluded(child)) {
+        this.cameraObstacleMeshes.push(child);
+      }
+    });
   }
 
   _setupRainSystem() {
@@ -361,11 +386,13 @@ export class SceneManager {
 
     const latOff = (hw + latExtra) * sideSign;
     const bankLift = -Math.max(-(hw + 2), Math.min(hw + 2, latOff)) * Math.tan(bankRad);
-    outVec.set(
-      sx + ulx * latOff,
-      Math.max(sy + bankLift, sy) + camHeight,
-      sz + ulz * latOff
-    );
+    const px = sx + ulx * latOff;
+    const pz = sz + ulz * latOff;
+    let baseY = Math.max(sy + bankLift, sy);
+    if (this.sampleTerrainY && !a.isBridge && !b.isBridge) {
+      baseY = Math.max(baseY, this.sampleTerrainY(px, pz));
+    }
+    outVec.set(px, baseY + camHeight, pz);
 
     if (outTan) {
       const tx = (a.tx || 0) + ((b.tx || 0) - (a.tx || 0)) * frac;
@@ -375,19 +402,140 @@ export class SceneManager {
     }
   }
 
-  _getMinSafeCameraY(worldPos, clearance = 0.45) {
+  _getMinSafeCameraY(worldPos, clearance = 0.55) {
     const samples = this.trackSamples;
-    if (!samples || samples.length < 4) return worldPos.y;
-    const idx = this._findNearestTrackSampleIdx(worldPos);
-    if (idx < 0) return worldPos.y;
-    const s = samples[idx];
-    const hw = (s.width || 12) * 0.5;
-    const dx = worldPos.x - s.x;
-    const dz = worldPos.z - s.z;
-    const lat = dx * s.lx + dz * s.lz;
-    const clampedLat = Math.max(-(hw + 3), Math.min(hw + 3, lat));
-    const roadY = s.y - clampedLat * Math.tan(s.bankRad || 0);
-    return roadY + clearance;
+    let minY = -Infinity;
+
+    if (samples && samples.length >= 4) {
+      const N = samples.length;
+      const coarseIdx = this._findNearestTrackSampleIdx(worldPos);
+      // Refine around coarseIdx to find the exact nearest sample
+      let bestIdx = coarseIdx;
+      let bestD2 = Infinity;
+      for (let off = -3; off <= 3; off++) {
+        const i = (coarseIdx + off + N) % N;
+        const s = samples[i];
+        const d2 = (worldPos.x - s.x) ** 2 + (worldPos.z - s.z) ** 2 + (worldPos.y - s.y) ** 2 * 9;
+        if (d2 < bestD2) {
+          bestD2 = d2;
+          bestIdx = i;
+        }
+      }
+
+      // Project onto adjacent segments (prev->cur and cur->next) for C0-continuous road height (eliminates stair-step jitter!)
+      const sPrev = samples[(bestIdx - 1 + N) % N];
+      const sCur = samples[bestIdx];
+      const sNext = samples[(bestIdx + 1) % N];
+
+      const evalSeg = (a, b) => {
+        const abx = b.x - a.x;
+        const abz = b.z - a.z;
+        const abLen2 = abx * abx + abz * abz;
+        const t = abLen2 > 1e-6
+          ? Math.max(0, Math.min(1, ((worldPos.x - a.x) * abx + (worldPos.z - a.z) * abz) / abLen2))
+          : 0;
+        const px = a.x + abx * t;
+        const pz = a.z + abz * t;
+        const py = a.y + (b.y - a.y) * t;
+        const d2 = (worldPos.x - px) ** 2 + (worldPos.z - pz) ** 2;
+        return { a, b, t, px, py, pz, d2 };
+      };
+
+      const seg0 = evalSeg(sPrev, sCur);
+      const seg1 = evalSeg(sCur, sNext);
+      const seg = seg0.d2 <= seg1.d2 ? seg0 : seg1;
+
+      const lx = seg.a.lx + (seg.b.lx - seg.a.lx) * seg.t;
+      const lz = seg.a.lz + (seg.b.lz - seg.a.lz) * seg.t;
+      const lLen = Math.hypot(lx, lz) || 1;
+      const hw = ((seg.a.width || 12) + ((seg.b.width || 12) - (seg.a.width || 12)) * seg.t) * 0.5;
+      const bankRad = (seg.a.bankRad || 0) + ((seg.b.bankRad || 0) - (seg.a.bankRad || 0)) * seg.t;
+      const lat = ((worldPos.x - seg.px) * lx + (worldPos.z - seg.pz) * lz) / lLen;
+      const clampedLat = Math.max(-(hw + 3), Math.min(hw + 3, lat));
+      const roadY = seg.py - clampedLat * Math.tan(bankRad);
+      minY = Math.max(minY, roadY + clearance);
+
+      // Also stay safely above surrounding continuous heightfield terrain (unless under a bridge deck)
+      if (this.sampleTerrainY && !seg.a.isBridge && !seg.b.isBridge) {
+        minY = Math.max(minY, this.sampleTerrainY(worldPos.x, worldPos.z) + clearance);
+      }
+    } else if (this.sampleTerrainY) {
+      minY = this.sampleTerrainY(worldPos.x, worldPos.z) + clearance;
+    }
+
+    return minY > -Infinity ? minY : worldPos.y;
+  }
+
+  _raycastObstacle(fromPos, toPos) {
+    if (!this.cameraObstacleMeshes || this.cameraObstacleMeshes.length === 0) return null;
+    const dir = toPos.clone().sub(fromPos);
+    const dist = dir.length();
+    if (dist < 0.25) return null;
+    dir.divideScalar(dist);
+    this.tvRaycaster.set(fromPos, dir);
+    this.tvRaycaster.near = 0.2;
+    this.tvRaycaster.far = dist + 0.35;
+    const hits = this.tvRaycaster.intersectObjects(this.cameraObstacleMeshes, false);
+    if (hits.length > 0) {
+      return hits[0].distance;
+    }
+    return null;
+  }
+
+  _placeClearTracksideCamera(anchorIdx, lookRef, baseSide, baseLatExtra, baseHeight, outPos, outTan = null) {
+    const candidates = [
+      { side: baseSide, latExtra: baseLatExtra, height: baseHeight },
+      { side: -baseSide, latExtra: baseLatExtra, height: baseHeight },
+      { side: baseSide, latExtra: Math.max(1.8, baseLatExtra - 1.2), height: baseHeight + 2.6 },
+      { side: -baseSide, latExtra: Math.max(1.8, baseLatExtra - 1.2), height: baseHeight + 2.6 },
+    ];
+    const tmpPos = new THREE.Vector3();
+    const tmpTan = outTan ? new THREE.Vector3() : null;
+
+    for (const c of candidates) {
+      this._sampleTvRailPosition(anchorIdx, c.side, c.latExtra, c.height, tmpPos, tmpTan);
+      if (this._raycastObstacle(lookRef, tmpPos) === null) {
+        this.tvCamSide = c.side;
+        this.tvCamLatExtra = c.latExtra;
+        this.tvCamHeight = c.height;
+        outPos.copy(tmpPos);
+        if (outTan && tmpTan) outTan.copy(tmpTan);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  _applyChaseSafePos(carPos, up, rawPos, minClearance, dt, outPos) {
+    const carFocus = carPos.clone().addScaledVector(up, 0.9);
+    const offset = rawPos.clone().sub(carFocus);
+    const totalDist = offset.length();
+
+    // Prevent clipping into walls, gantry posts, barriers, or trees
+    let targetScale = 1.0;
+    if (totalDist > 0.5) {
+      const hitDist = this._raycastObstacle(carFocus, rawPos);
+      if (hitDist !== null && hitDist < totalDist) {
+        targetScale = Math.max(0.45, (hitDist - 0.55) / totalDist);
+      }
+    }
+    if (targetScale < this.tvObstacleScale) {
+      this.tvObstacleScale = targetScale;
+    } else {
+      this.tvObstacleScale += (targetScale - this.tvObstacleScale) * Math.min(1, dt * 4.5);
+    }
+
+    outPos.copy(carFocus).addScaledVector(offset, this.tvObstacleScale);
+
+    // Smooth continuous ground clearance (instant lift above continuous road/terrain, gentle descent -> zero jitter)
+    const minY = this._getMinSafeCameraY(outPos, minClearance);
+    const neededLift = Math.max(0, minY - outPos.y);
+    if (neededLift >= this.tvSmoothExtraLift) {
+      this.tvSmoothExtraLift = neededLift;
+    } else {
+      this.tvSmoothExtraLift += (neededLift - this.tvSmoothExtraLift) * Math.min(1, dt * 5.0);
+    }
+    outPos.y += this.tvSmoothExtraLift;
   }
 
   _computeCameraShake(amplitude, outVec) {
@@ -471,6 +619,21 @@ export class SceneManager {
           (passedCamDist > 135 || (passedCamDist > 75 && distToCam > 195) || this.tvCamAge > 8.0);
         if (pulledFarAway) needCut = true;
       }
+
+      // If a trackside camera becomes continuously occluded by scenery (grandstand, pit building, trees, signs), cut immediately
+      if (!needCut && shot !== 'front_chase' && shot !== 'side_low_chase') {
+        this.tvOcclusionCheckAccum += dt;
+        if (this.tvOcclusionCheckAccum >= 0.15) {
+          const checkDt = this.tvOcclusionCheckAccum;
+          this.tvOcclusionCheckAccum = 0;
+          const carFocus = carPos.clone().add(new THREE.Vector3(0, 0.9, 0));
+          const isBlocked = this._raycastObstacle(carFocus, this.tvCamPos) !== null;
+          this.tvOccludedTimer = isBlocked ? this.tvOccludedTimer + checkDt : 0;
+          if (this.tvOccludedTimer >= 0.35 && this.tvCamAge > 0.3) {
+            needCut = true;
+          }
+        }
+      }
     }
 
     if (needCut) {
@@ -499,12 +662,38 @@ export class SceneManager {
       this.tvPassedTime = -1;
       this.tvRailTraveledM = 0;
       this.tvRailSpeed = 0;
+      this.tvObstacleScale = 1.0;
+      this.tvOccludedTimer = 0;
+      this.tvOcclusionCheckAccum = 0;
+      this.tvSmoothExtraLift = 0;
+
+      const initFrontChase = () => {
+        this.tvCamShotType = 'front_chase';
+        this.tvCamDuration = 4.2;
+        this.tvChaseForward.copy(forward).normalize();
+        this.tvChaseUp.copy(up).normalize();
+        const chaseLeft = new THREE.Vector3().crossVectors(this.tvChaseUp, this.tvChaseForward).normalize();
+        const rawPos = carPos
+          .clone()
+          .addScaledVector(this.tvChaseForward, 7.4)
+          .addScaledVector(chaseLeft, 2.5 * this.tvCamSide)
+          .addScaledVector(this.tvChaseUp, 1.08);
+        this._applyChaseSafePos(carPos, up, rawPos, 0.62, 0.016, this.tvCamPos);
+        this.tvChasePos.copy(this.tvCamPos);
+
+        this.camera.fov = 55;
+        this.camera.position.copy(this.tvCamPos);
+        this.cameraLookTarget.copy(carPos).addScaledVector(up, 0.65).addScaledVector(forward, 0.15);
+        this._applyCameraRoll(0.022 * this.tvCamSide);
+        this.camera.lookAt(this.cameraLookTarget);
+      };
 
       if (nextShot === 'fixed_curb_pass') {
         // Stationary low curb camera: car charges from depth and blasts right past the lens cleanly in frame
         this.tvCamHeight = 0.78;
         this.tvCamLatExtra = 2.6;
         const aheadDistM = Math.max(44, Math.min(115, 24 + carSpeedMs * 1.45));
+        let placed = true;
 
         if (samples && samples.length > 20) {
           const N = samples.length;
@@ -513,20 +702,22 @@ export class SceneManager {
           const anchorIdx = (bestIdx + aheadSteps) % N;
           this.tvCamAnchorIdx = anchorIdx;
           this.tvRailIdxFloat = anchorIdx;
-          this._sampleTvRailPosition(
-            anchorIdx,
-            this.tvCamSide,
-            this.tvCamLatExtra,
-            this.tvCamHeight,
-            this.tvCamPos,
-            this.tvAnchorForward
-          );
 
           // Aim fixed lens slightly upstream toward the oncoming track centerline so the whole car fits cleanly in frame
           const lookBackSteps = Math.max(2, Math.round(14 / this.trackSegLenM));
           const lookIdx = (anchorIdx - lookBackSteps + N) % N;
           const ls = samples[lookIdx];
           this.tvFixedLookTarget.set(ls.x, ls.y + 0.82, ls.z);
+
+          placed = this._placeClearTracksideCamera(
+            anchorIdx,
+            this.tvFixedLookTarget,
+            this.tvCamSide,
+            this.tvCamLatExtra,
+            this.tvCamHeight,
+            this.tvCamPos,
+            this.tvAnchorForward
+          );
         } else {
           const right = new THREE.Vector3(-forward.z, 0, forward.x).normalize();
           this.tvAnchorForward.copy(forward).normalize();
@@ -541,42 +732,29 @@ export class SceneManager {
             .add(new THREE.Vector3(0, 0.82, 0));
         }
 
-        this.camera.fov = 50;
-        this.camera.position.copy(this.tvCamPos);
-        this.cameraLookTarget.copy(this.tvFixedLookTarget);
-        this.camera.up.set(0, 1, 0);
-        this.camera.lookAt(this.cameraLookTarget);
+        if (!placed) {
+          initFrontChase();
+        } else {
+          this.camera.fov = 50;
+          this.camera.position.copy(this.tvCamPos);
+          this.cameraLookTarget.copy(this.tvFixedLookTarget);
+          this.camera.up.set(0, 1, 0);
+          this.camera.lookAt(this.cameraLookTarget);
+        }
       } else if (nextShot === 'front_chase') {
-        // Stabilized low-slung camera car running ahead of the nose, framing the whole car cleanly
-        this.tvCamDuration = 4.2;
-        this.tvChaseForward.copy(forward).normalize();
-        this.tvChaseUp.copy(up).normalize();
-        const chaseLeft = new THREE.Vector3().crossVectors(this.tvChaseUp, this.tvChaseForward).normalize();
-        this.tvCamPos
-          .copy(carPos)
-          .addScaledVector(this.tvChaseForward, 7.4)
-          .addScaledVector(chaseLeft, 2.5 * this.tvCamSide)
-          .addScaledVector(this.tvChaseUp, 1.08);
-        this.tvCamPos.y = Math.max(this.tvCamPos.y, this._getMinSafeCameraY(this.tvCamPos, 0.55));
-        this.tvChasePos.copy(this.tvCamPos);
-
-        this.camera.fov = 55;
-        this.camera.position.copy(this.tvCamPos);
-        this.cameraLookTarget.copy(carPos).addScaledVector(up, 0.65).addScaledVector(forward, 0.15);
-        this._applyCameraRoll(0.022 * this.tvCamSide);
-        this.camera.lookAt(this.cameraLookTarget);
+        initFrontChase();
       } else if (nextShot === 'side_low_chase') {
         // Stabilized low sweeping side-tracking shot gliding from front-3/4 to rear-3/4 with full vehicle framing
         this.tvCamDuration = 4.0;
         this.tvChaseForward.copy(forward).normalize();
         this.tvChaseUp.copy(up).normalize();
         const chaseLeft = new THREE.Vector3().crossVectors(this.tvChaseUp, this.tvChaseForward).normalize();
-        this.tvCamPos
-          .copy(carPos)
+        const rawPos = carPos
+          .clone()
           .addScaledVector(this.tvChaseForward, 4.4)
           .addScaledVector(chaseLeft, 4.6 * this.tvCamSide)
           .addScaledVector(this.tvChaseUp, 0.88);
-        this.tvCamPos.y = Math.max(this.tvCamPos.y, this._getMinSafeCameraY(this.tvCamPos, 0.50));
+        this._applyChaseSafePos(carPos, up, rawPos, 0.58, 0.016, this.tvCamPos);
         this.tvChasePos.copy(this.tvCamPos);
 
         this.camera.fov = 55;
@@ -589,6 +767,7 @@ export class SceneManager {
         this.tvCamHeight = 0.95;
         this.tvCamLatExtra = 3.2;
         const aheadDistM = Math.max(55, Math.min(125, 42 + speedKmh * 0.28));
+        let placed = true;
 
         if (samples && samples.length > 20) {
           const N = samples.length;
@@ -597,8 +776,10 @@ export class SceneManager {
           const anchorIdx = (bestIdx + aheadSteps) % N;
           this.tvCamAnchorIdx = anchorIdx;
           this.tvRailIdxFloat = anchorIdx;
-          this._sampleTvRailPosition(
+          const anchorRef = new THREE.Vector3(samples[anchorIdx].x, samples[anchorIdx].y + 0.9, samples[anchorIdx].z);
+          placed = this._placeClearTracksideCamera(
             anchorIdx,
+            anchorRef,
             this.tvCamSide,
             this.tvCamLatExtra,
             this.tvCamHeight,
@@ -613,17 +794,22 @@ export class SceneManager {
             .add(new THREE.Vector3(0, this.tvCamHeight, 0));
         }
 
-        this.camera.position.copy(this.tvCamPos);
-        this.cameraLookTarget.copy(carPos).add(new THREE.Vector3(0, 0.78, 0));
-        this.camera.up.set(0, 1, 0);
-        this.camera.lookAt(this.cameraLookTarget);
+        if (!placed) {
+          initFrontChase();
+        } else {
+          this.camera.position.copy(this.tvCamPos);
+          this.cameraLookTarget.copy(carPos).add(new THREE.Vector3(0, 0.78, 0));
+          this.camera.up.set(0, 1, 0);
+          this.camera.lookAt(this.cameraLookTarget);
+        }
       } else {
         // trackside_rail (mid-height rail glide) or high_crane (sweeping aerial overview)
         const isCrane = nextShot === 'high_crane';
-        this.tvCamHeight = isCrane ? 11.4 : 4.8;
-        this.tvCamLatExtra = isCrane ? 16.5 : 9.2;
+        this.tvCamHeight = isCrane ? 12.6 : 5.2;
+        this.tvCamLatExtra = isCrane ? 16.0 : 8.2;
         this.tvRailMaxM = isCrane ? 62 : 48;
         const aheadDistM = Math.max(95, Math.min(160, 95 + speedKmh * 0.20));
+        let placed = true;
 
         if (samples && samples.length > 20) {
           const N = samples.length;
@@ -632,8 +818,10 @@ export class SceneManager {
           const anchorIdx = (bestIdx + aheadSteps) % N;
           this.tvCamAnchorIdx = anchorIdx;
           this.tvRailIdxFloat = anchorIdx;
-          this._sampleTvRailPosition(
-            this.tvRailIdxFloat,
+          const anchorRef = new THREE.Vector3(samples[anchorIdx].x, samples[anchorIdx].y + 1.0, samples[anchorIdx].z);
+          placed = this._placeClearTracksideCamera(
+            anchorIdx,
+            anchorRef,
             this.tvCamSide,
             this.tvCamLatExtra,
             this.tvCamHeight,
@@ -648,10 +836,14 @@ export class SceneManager {
             .add(new THREE.Vector3(0, this.tvCamHeight, 0));
         }
 
-        this.camera.position.copy(this.tvCamPos);
-        this.cameraLookTarget.copy(carPos).add(new THREE.Vector3(0, 0.85, 0));
-        this.camera.up.set(0, 1, 0);
-        this.camera.lookAt(this.cameraLookTarget);
+        if (!placed) {
+          initFrontChase();
+        } else {
+          this.camera.position.copy(this.tvCamPos);
+          this.cameraLookTarget.copy(carPos).add(new THREE.Vector3(0, 0.85, 0));
+          this.camera.up.set(0, 1, 0);
+          this.camera.lookAt(this.cameraLookTarget);
+        }
       }
 
       this.tvCamActive = true;
@@ -696,12 +888,12 @@ export class SceneManager {
       const latDist = (2.5 - progress * 0.45) * this.tvCamSide;
       const height = 1.08 - progress * 0.16;
 
-      this.tvCamPos
-        .copy(carPos)
+      const rawPos = carPos
+        .clone()
         .addScaledVector(this.tvChaseForward, aheadDist)
         .addScaledVector(chaseLeft, latDist)
         .addScaledVector(this.tvChaseUp, height);
-      this.tvCamPos.y = Math.max(this.tvCamPos.y, this._getMinSafeCameraY(this.tvCamPos, 0.55));
+      this._applyChaseSafePos(carPos, up, rawPos, 0.62, dt, this.tvCamPos);
       this.tvChasePos.copy(this.tvCamPos);
 
       // Gimbal-stabilized camera car (no jitter/shake) locked directly onto vehicle center
@@ -731,12 +923,12 @@ export class SceneManager {
       const latDist = (4.6 - Math.sin(progress * Math.PI) * 0.35) * this.tvCamSide;
       const height = 0.88 + progress * 0.28;
 
-      this.tvCamPos
-        .copy(carPos)
+      const rawPos = carPos
+        .clone()
         .addScaledVector(this.tvChaseForward, foreAft)
         .addScaledVector(chaseLeft, latDist)
         .addScaledVector(this.tvChaseUp, height);
-      this.tvCamPos.y = Math.max(this.tvCamPos.y, this._getMinSafeCameraY(this.tvCamPos, 0.50));
+      this._applyChaseSafePos(carPos, up, rawPos, 0.58, dt, this.tvCamPos);
       this.tvChasePos.copy(this.tvCamPos);
 
       this.camera.position.copy(this.tvCamPos);

@@ -167,10 +167,14 @@ export function buildCircuitSceneGroup(trackData, circuitMeta) {
 
   // 1. Unified 2D Heightfield Terrain Mesh (follows layer=0 road heights smoothly & stays safely below all roads/pit lanes)
   const terrain = _buildHeightfieldTerrain(samples, trackData.pitLane, grassTex);
+  terrain.mesh.userData.isTerrain = true;
+  group.userData.sampleTerrainY = terrain.sampleY;
   group.add(terrain.mesh);
 
   // 2. Main Asphalt Road Ribbon + subtle dark asphalt roadbed edge (prevents any seam gap at steep terrain transitions)
-  group.add(_buildRoadRibbon(samples, roadTex));
+  const roadRibbon = _buildRoadRibbon(samples, roadTex);
+  roadRibbon.userData.isRoadSurface = true;
+  group.add(roadRibbon);
 
   // 3. Bridge / Overpass Deck, Parapets & Support Piers (Suzuka Crossover!)
   if (spec.hasOverpass) {
@@ -178,7 +182,9 @@ export function buildCircuitSceneGroup(trackData, circuitMeta) {
   }
 
   // 4. Red/White Apex & Exit Curbs
-  group.add(_buildCurbs(samples, curbTex));
+  const curbs = _buildCurbs(samples, curbTex);
+  curbs.userData.isRoadSurface = true;
+  group.add(curbs);
 
   // 5. Pit Lane, Pit Boxes, Spline-Following Pit Wall & Pit Garage Building
   group.add(_buildPitComplex(trackData.pitLane, samples, pitTex));
@@ -722,6 +728,7 @@ function _buildPitComplex(pitLane, mainSamples, pitBoxTex) {
     })
   );
   pitRoad.receiveShadow = true;
+  pitRoad.userData.isRoadSurface = true;
   group.add(pitRoad);
 
   if (boxPositions.length > 0) {
@@ -742,6 +749,7 @@ function _buildPitComplex(pitLane, mainSamples, pitBoxTex) {
       })
     );
     pitBoxes.receiveShadow = true;
+    pitBoxes.userData.isRoadSurface = true;
     group.add(pitBoxes);
   }
 
@@ -821,6 +829,7 @@ function _buildStartArea(samples, spec, circuitMeta, sampleTerrainY) {
     new THREE.MeshBasicMaterial({ map: createStartFinishTexture(), polygonOffset: true, polygonOffsetFactor: -4 })
   );
   sfLine.rotation.x = -Math.PI / 2;
+  sfLine.userData.isRoadSurface = true;
   sfGroup.add(sfLine);
   group.add(sfGroup);
 
