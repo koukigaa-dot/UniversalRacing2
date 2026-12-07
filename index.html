@@ -405,30 +405,31 @@
   <!-- Full-Screen Garage Screen (3:7 Overview & Partitioned Settings) -->
   <div id="modal-garage" class="garage-fullscreen hidden">
     <div class="garage-shell">
-      <!-- Left 30%: Overview Column (3D Preview, Category, Summary, Dyno Chart) -->
+      <!-- Left 30%: Overview Column (Fixed 3D Preview + Scrollable Category, Summary, Dyno Chart) -->
       <aside class="garage-overview">
-        <div class="garage-preview-block">
-          <div class="garage-preview-stage">
-            <canvas id="garage-preview-canvas"></canvas>
-            <span class="garage-preview-hint">DRAG TO ROTATE</span>
-          </div>
+        <div class="garage-preview-stage">
+          <canvas id="garage-preview-canvas"></canvas>
+          <span class="garage-preview-hint">DRAG TO ROTATE</span>
+        </div>
+
+        <div class="garage-overview-scroll">
           <div class="garage-category-banner">
             <div id="garage-cat-name" class="garage-cat-name">スポーツカー</div>
             <div id="garage-cat-sub" class="garage-cat-sub">Sports Car · 1,280 kg · 45:55</div>
           </div>
-        </div>
 
-        <div id="garage-summary" class="garage-summary">
-          <!-- Populated dynamically by GarageModal.js -->
-        </div>
-
-        <div class="garage-dyno-bottom">
-          <div class="garage-dyno-head">
-            <span>出力曲線 / POWER &amp; TORQUE</span>
-            <span id="garage-dyno-asp" class="garage-dyno-asp">NA</span>
+          <div id="garage-summary" class="garage-summary">
+            <!-- Populated dynamically by GarageModal.js -->
           </div>
-          <div class="dyno-canvas-wrap">
-            <canvas id="garage-dyno-canvas" width="380" height="168"></canvas>
+
+          <div class="garage-dyno-bottom">
+            <div class="garage-dyno-head">
+              <span>出力曲線 / POWER &amp; TORQUE</span>
+              <span id="garage-dyno-asp" class="garage-dyno-asp">NA</span>
+            </div>
+            <div class="dyno-canvas-wrap">
+              <canvas id="garage-dyno-canvas" width="380" height="168"></canvas>
+            </div>
           </div>
         </div>
       </aside>

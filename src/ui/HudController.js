@@ -315,7 +315,7 @@ export class HudController {
   }
 
   /**
-   * Circular Analog Speedometer (transparent background) with built-in Fuel Gauge inside the lower dial.
+   * Circular Needle-less Speedometer (transparent background) with circular Fuel Gauge inside.
    */
   _drawSpeedometer(speedKmh, fuelFraction, fuelL) {
     const ctx = this.speedCtx;
@@ -336,20 +336,20 @@ export class HudController {
     const speedClamped = Math.max(0, Math.min(maxSpeed, speedKmh));
     const curAng = startAng + (speedClamped / maxSpeed) * totalSweep;
 
-    // Outer subtle track ring
-    ctx.lineWidth = 4;
+    // Outer track ring
+    ctx.lineWidth = 6;
     ctx.lineCap = 'round';
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
     ctx.beginPath();
     ctx.arc(cx, cy, R, startAng, startAng + totalSweep);
     ctx.stroke();
 
-    // Active speed progress arc
+    // Active speed arc (needle-less glowing sweep)
     if (speedClamped > 0.5) {
-      ctx.lineWidth = 5;
+      ctx.lineWidth = 7;
       ctx.strokeStyle = '#38d6ff';
-      ctx.shadowColor = 'rgba(56, 214, 255, 0.75)';
-      ctx.shadowBlur = 7;
+      ctx.shadowColor = 'rgba(56, 214, 255, 0.85)';
+      ctx.shadowBlur = 9;
       ctx.beginPath();
       ctx.arc(cx, cy, R, startAng, curAng);
       ctx.stroke();
@@ -374,8 +374,8 @@ export class HudController {
       ctx.strokeStyle = isMajor ? 'rgba(255, 255, 255, 0.92)' : 'rgba(255, 255, 255, 0.42)';
       ctx.lineWidth = isMajor ? 2 : 1;
       ctx.beginPath();
-      ctx.moveTo(cx + cosA * (R - (isMajor ? 10 : 6)), cy + sinA * (R - (isMajor ? 10 : 6)));
-      ctx.lineTo(cx + cosA * (R - 1), cy + sinA * (R - 1));
+      ctx.moveTo(cx + cosA * (R - (isMajor ? 11 : 7)), cy + sinA * (R - (isMajor ? 11 : 7)));
+      ctx.lineTo(cx + cosA * (R - 2), cy + sinA * (R - 2));
       ctx.stroke();
 
       if (isMajor) {
@@ -386,71 +386,69 @@ export class HudController {
       }
     }
 
-    // Dial title
-    ctx.fillStyle = 'rgba(210, 228, 248, 0.78)';
-    ctx.font = '700 9px Rajdhani, Inter, sans-serif';
-    ctx.fillText('KM/H', cx, cy - 22);
-
-    // Built-in Fuel Gauge inside the lower half of the Speedometer
+    // Built-in Circular Fuel Gauge in center of Speedometer
     const frac = Math.max(0, Math.min(1, fuelFraction));
     const isCritical = frac <= 0.1;
     const isLow = !isCritical && frac <= 0.25;
     const blinkOff = isCritical && Math.floor(this.flashTimer * 6) % 2 === 0;
 
-    const barW = 68;
-    const barH = 6;
-    const barX = cx - barW / 2;
-    const barY = cy + 36;
+    const fR = 36;
+    const fStart = Math.PI * 0.78;
+    const fSweep = Math.PI * 1.44;
+    const fCur = fStart + frac * fSweep;
 
-    ctx.fillStyle = isCritical ? '#ff4a5c' : isLow ? '#ffbc38' : 'rgba(220, 236, 255, 0.85)';
-    ctx.font = '700 8.5px Rajdhani, Inter, sans-serif';
-    ctx.fillText(`FUEL ${Math.round(frac * 100)}%`, cx, barY - 9);
+    // Circular fuel track
+    ctx.lineWidth = 5;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = isCritical ? 'rgba(255, 56, 76, 0.35)' : 'rgba(255, 255, 255, 0.2)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, fR, fStart, fStart + fSweep);
+    ctx.stroke();
 
-    // Track outline (transparent fill)
-    ctx.strokeStyle = isCritical ? 'rgba(255, 65, 85, 0.9)' : 'rgba(255, 255, 255, 0.45)';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(barX, barY, barW, barH);
-
-    // Fuel fill bar
-    if (!blinkOff && frac > 0) {
-      ctx.fillStyle = isCritical ? '#ff384c' : isLow ? '#ffaa2b' : '#38d6ff';
-      ctx.fillRect(barX + 1, barY + 1, Math.max(1, (barW - 2) * frac), barH - 2);
+    // Active circular fuel arc
+    if (!blinkOff && frac > 0.005) {
+      const fColor = isCritical ? '#ff384c' : isLow ? '#ffaa2b' : '#38d6ff';
+      ctx.strokeStyle = fColor;
+      ctx.shadowColor = fColor;
+      ctx.shadowBlur = 7;
+      ctx.beginPath();
+      ctx.arc(cx, cy, fR, fStart, fCur);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
     }
 
-    // E / F markers & liters
-    ctx.font = '700 8px Rajdhani, Inter, sans-serif';
-    ctx.fillStyle = isCritical ? '#ff5868' : 'rgba(220, 234, 252, 0.8)';
-    ctx.textAlign = 'right';
-    ctx.fillText('E', barX - 4, barY + 3.5);
-    ctx.textAlign = 'left';
-    ctx.fillText('F', barX + barW + 4, barY + 3.5);
+    // E / F markers at arc ends
+    ctx.font = '700 8.5px Rajdhani, Inter, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillStyle = 'rgba(205, 224, 245, 0.78)';
-    ctx.fillText(`${Math.max(0, fuelL).toFixed(1)}L`, cx, barY + 15);
+    ctx.textBaseline = 'middle';
+    const eAng = fStart - 0.14;
+    const fAng = fStart + fSweep + 0.14;
+    ctx.fillStyle = isCritical ? '#ff5868' : 'rgba(220, 236, 255, 0.85)';
+    ctx.fillText('E', cx + Math.cos(eAng) * (fR + 2), cy + Math.sin(eAng) * (fR + 2) + 8);
+    ctx.fillStyle = 'rgba(220, 236, 255, 0.85)';
+    ctx.fillText('F', cx + Math.cos(fAng) * (fR + 2), cy + Math.sin(fAng) * (fR + 2) + 8);
 
-    // Needle
-    const cosN = Math.cos(curAng);
-    const sinN = Math.sin(curAng);
-    ctx.strokeStyle = '#ff3047';
-    ctx.lineWidth = 2.4;
-    ctx.lineCap = 'round';
-    ctx.shadowColor = 'rgba(255, 48, 71, 0.8)';
-    ctx.shadowBlur = 6;
-    ctx.beginPath();
-    ctx.moveTo(cx - cosN * 12, cy - sinN * 12);
-    ctx.lineTo(cx + cosN * (R - 8), cy + sinN * (R - 8));
-    ctx.stroke();
-    ctx.shadowBlur = 0;
+    // Center fuel readout
+    ctx.fillStyle = isCritical ? '#ff5868' : isLow ? '#ffbc38' : 'rgba(210, 228, 248, 0.85)';
+    ctx.font = '700 8.5px Rajdhani, Inter, sans-serif';
+    ctx.fillText('FUEL', cx, cy - 13);
 
-    // Center hub
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(cx, cy, 4.2, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.fillStyle = isCritical ? '#ff4a5c' : isLow ? '#ffcf4d' : '#ffffff';
+    ctx.font = '700 16px Rajdhani, Inter, sans-serif';
+    ctx.fillText(`${Math.round(frac * 100)}%`, cx, cy + 2);
+
+    ctx.fillStyle = 'rgba(205, 224, 245, 0.82)';
+    ctx.font = '700 9px Rajdhani, Inter, sans-serif';
+    ctx.fillText(`${Math.max(0, fuelL).toFixed(1)} L`, cx, cy + 16);
+
+    // Outer dial label at bottom opening
+    ctx.fillStyle = 'rgba(215, 232, 252, 0.82)';
+    ctx.font = '700 9.5px Rajdhani, Inter, sans-serif';
+    ctx.fillText('KM/H', cx, cy + 62);
   }
 
   /**
-   * Circular Analog Tachometer (transparent background) with built-in Boost Gauge inside the lower dial.
+   * Circular Needle-less Tachometer (transparent background) with circular Boost Gauge inside.
    */
   _drawTachometer(rpm, revLimit, maxScale, manifoldBar, maxBoostBar, aspiration) {
     const ctx = this.tachoCtx;
@@ -469,27 +467,27 @@ export class HudController {
     const limitAng = startAng + Math.min(1, revLimit / maxScale) * totalSweep;
 
     // Base ring
-    ctx.lineWidth = 4;
+    ctx.lineWidth = 6;
     ctx.lineCap = 'round';
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
     ctx.beginPath();
     ctx.arc(cx, cy, R, startAng, startAng + totalSweep);
     ctx.stroke();
 
     // Redline zone arc
-    ctx.lineWidth = 5;
-    ctx.strokeStyle = 'rgba(255, 37, 59, 0.55)';
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = 'rgba(255, 37, 59, 0.52)';
     ctx.beginPath();
     ctx.arc(cx, cy, R, redStartAng, startAng + totalSweep);
     ctx.stroke();
 
-    // Active RPM progress arc
+    // Active RPM progress arc (needle-less glowing sweep)
     if (rpmClamped > 50) {
       const inRed = rpmClamped >= revLimit * 0.9;
-      ctx.lineWidth = 5;
+      ctx.lineWidth = 7;
       ctx.strokeStyle = inRed ? '#ff253b' : '#ffffff';
-      ctx.shadowColor = inRed ? 'rgba(255, 37, 59, 0.85)' : 'rgba(255, 255, 255, 0.6)';
-      ctx.shadowBlur = 7;
+      ctx.shadowColor = inRed ? 'rgba(255, 37, 59, 0.9)' : 'rgba(255, 255, 255, 0.65)';
+      ctx.shadowBlur = 9;
       ctx.beginPath();
       ctx.arc(cx, cy, R, startAng, curAng);
       ctx.stroke();
@@ -520,8 +518,8 @@ export class HudController {
           : 'rgba(255, 255, 255, 0.38)';
       ctx.lineWidth = isMajor ? 2 : 1;
       ctx.beginPath();
-      ctx.moveTo(cx + cosA * (R - (isMajor ? 10 : 6)), cy + sinA * (R - (isMajor ? 10 : 6)));
-      ctx.lineTo(cx + cosA * (R - 1), cy + sinA * (R - 1));
+      ctx.moveTo(cx + cosA * (R - (isMajor ? 11 : 7)), cy + sinA * (R - (isMajor ? 11 : 7)));
+      ctx.lineTo(cx + cosA * (R - 2), cy + sinA * (R - 2));
       ctx.stroke();
 
       if (isMajor && Math.round(k) % stepK === 0) {
@@ -538,81 +536,99 @@ export class HudController {
     ctx.strokeStyle = '#ff253b';
     ctx.lineWidth = 2.5;
     ctx.beginPath();
-    ctx.moveTo(cx + cosL * (R - 12), cy + sinL * (R - 12));
-    ctx.lineTo(cx + cosL * (R + 2), cy + sinL * (R + 2));
+    ctx.moveTo(cx + cosL * (R - 13), cy + sinL * (R - 13));
+    ctx.lineTo(cx + cosL * (R + 3), cy + sinL * (R + 3));
     ctx.stroke();
 
-    // Dial title
-    ctx.fillStyle = 'rgba(210, 228, 248, 0.78)';
-    ctx.font = '700 8.5px Rajdhani, Inter, sans-serif';
-    ctx.fillText('RPM x1000', cx, cy - 22);
-
-    // Built-in Boost Gauge inside the lower half of the Tachometer
-    const barW = 70;
-    const barH = 6;
-    const barX = cx - barW / 2;
-    const barY = cy + 36;
+    // Built-in Circular Boost Gauge in center of Tachometer
     const hasForcedInduction = aspiration === 'TB' || aspiration === 'SC';
+    const bR = 36;
+    const bStart = Math.PI * 0.78;
+    const bSweep = Math.PI * 1.44;
 
-    ctx.font = '700 8.5px Rajdhani, Inter, sans-serif';
-    ctx.fillStyle = hasForcedInduction ? 'rgba(220, 236, 255, 0.88)' : 'rgba(185, 205, 228, 0.6)';
-    ctx.fillText(aspiration === 'SC' ? 'S/C BOOST' : 'BOOST', cx, barY - 9);
-
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(barX, barY, barW, barH);
+    // Circular boost base track
+    ctx.lineWidth = 5;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, bR, bStart, bStart + bSweep);
+    ctx.stroke();
 
     if (hasForcedInduction) {
       const minBar = aspiration === 'TB' ? -0.6 : 0;
       const ceilBar = Math.max(0.8, maxBoostBar || 1.2);
-      const zeroRatio = (0 - minBar) / (ceilBar - minBar);
-      const valRatio = Math.max(0, Math.min(1, (manifoldBar - minBar) / (ceilBar - minBar)));
-      const zeroX = barX + 1 + (barW - 2) * zeroRatio;
-      const valX = barX + 1 + (barW - 2) * valRatio;
+      const barToAng = (b) => {
+        const t = Math.max(0, Math.min(1, (b - minBar) / (ceilBar - minBar)));
+        return bStart + t * bSweep;
+      };
+      const zeroAng = barToAng(0);
+      const valAng = barToAng(manifoldBar);
+      const redAng = barToAng(ceilBar * 0.82);
 
-      // Zero mark tick
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
-      ctx.fillRect(zeroX - 0.5, barY - 1, 1, barH + 2);
+      // High boost warning zone
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = 'rgba(255, 48, 71, 0.42)';
+      ctx.beginPath();
+      ctx.arc(cx, cy, bR, redAng, bStart + bSweep);
+      ctx.stroke();
 
-      // Active boost/vacuum bar
+      // Active boost / vacuum circular arc
       if (manifoldBar >= 0) {
-        const boostRatio = ceilBar > 0 ? manifoldBar / ceilBar : 0;
-        ctx.fillStyle = boostRatio > 0.85 ? '#ff3047' : boostRatio > 0.5 ? '#ffaa2b' : '#38d6ff';
-        ctx.fillRect(zeroX, barY + 1, Math.max(1, valX - zeroX), barH - 2);
+        const ratio = ceilBar > 0 ? manifoldBar / ceilBar : 0;
+        const bColor = ratio > 0.85 ? '#ff3047' : ratio > 0.5 ? '#ffaa2b' : '#38d6ff';
+        ctx.strokeStyle = bColor;
+        ctx.shadowColor = bColor;
+        ctx.shadowBlur = 7;
+        ctx.beginPath();
+        ctx.arc(cx, cy, bR, zeroAng, valAng);
+        ctx.stroke();
+        ctx.shadowBlur = 0;
       } else {
-        ctx.fillStyle = 'rgba(120, 175, 240, 0.78)';
-        ctx.fillRect(valX, barY + 1, Math.max(1, zeroX - valX), barH - 2);
+        ctx.strokeStyle = 'rgba(120, 175, 240, 0.82)';
+        ctx.beginPath();
+        ctx.arc(cx, cy, bR, valAng, zeroAng);
+        ctx.stroke();
       }
 
-      const sign = manifoldBar > 0.005 ? '+' : '';
-      ctx.fillStyle = manifoldBar >= ceilBar * 0.85 ? '#ff5868' : '#e8f4ff';
-      ctx.font = '700 9px Rajdhani, Inter, sans-serif';
-      ctx.fillText(`${sign}${manifoldBar.toFixed(2)} BAR`, cx, barY + 15);
-    } else {
-      ctx.fillStyle = 'rgba(190, 208, 230, 0.65)';
+      // 0.0 bar reference notch on inner ring
+      const cz = Math.cos(zeroAng);
+      const sz = Math.sin(zeroAng);
+      ctx.lineCap = 'butt';
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(cx + cz * (bR - 5), cy + sz * (bR - 5));
+      ctx.lineTo(cx + cz * (bR + 4), cy + sz * (bR + 4));
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = 'rgba(210, 228, 248, 0.85)';
       ctx.font = '700 8.5px Rajdhani, Inter, sans-serif';
-      ctx.fillText('N/A', cx, barY + 15);
+      ctx.fillText(aspiration === 'SC' ? 'S/C' : 'BOOST', cx, cy - 13);
+
+      const sign = manifoldBar > 0.005 ? '+' : '';
+      ctx.fillStyle = manifoldBar >= ceilBar * 0.85 ? '#ff5868' : '#ffffff';
+      ctx.font = '700 15px Rajdhani, Inter, sans-serif';
+      ctx.fillText(`${sign}${manifoldBar.toFixed(2)}`, cx, cy + 2);
+
+      ctx.fillStyle = 'rgba(205, 224, 245, 0.82)';
+      ctx.font = '700 8.5px Rajdhani, Inter, sans-serif';
+      ctx.fillText('BAR', cx, cy + 16);
+    } else {
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = 'rgba(190, 210, 232, 0.65)';
+      ctx.font = '700 8.5px Rajdhani, Inter, sans-serif';
+      ctx.fillText('BOOST', cx, cy - 9);
+      ctx.font = '700 13px Rajdhani, Inter, sans-serif';
+      ctx.fillText('N/A', cx, cy + 7);
     }
 
-    // Needle
-    const cosN = Math.cos(curAng);
-    const sinN = Math.sin(curAng);
-    ctx.strokeStyle = '#ff3047';
-    ctx.lineWidth = 2.4;
-    ctx.lineCap = 'round';
-    ctx.shadowColor = 'rgba(255, 48, 71, 0.85)';
-    ctx.shadowBlur = 6;
-    ctx.beginPath();
-    ctx.moveTo(cx - cosN * 12, cy - sinN * 12);
-    ctx.lineTo(cx + cosN * (R - 8), cy + sinN * (R - 8));
-    ctx.stroke();
-    ctx.shadowBlur = 0;
-
-    // Center hub
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(cx, cy, 4.2, 0, Math.PI * 2);
-    ctx.fill();
+    // Outer dial label at bottom opening
+    ctx.fillStyle = 'rgba(215, 232, 252, 0.82)';
+    ctx.font = '700 9px Rajdhani, Inter, sans-serif';
+    ctx.fillText('RPM x1000', cx, cy + 62);
   }
 
   /**
