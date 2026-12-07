@@ -39,6 +39,7 @@ export class HudController {
     this.mfdCtx = this.mfdCanvas.getContext('2d');
 
     this.elShiftLights = document.getElementById('hud-shift-lights');
+    this.elMachBadge = document.getElementById('hud-mach-badge');
     this.shiftLeds = Array.from(this.elShiftLights.querySelectorAll('.shift-led'));
     this.elSpeedVal = document.getElementById('hud-speed-val');
     this.elGearVal = document.getElementById('hud-gear-val');
@@ -184,6 +185,16 @@ export class HudController {
     // Center Top: Digital speed, gear, shift mode & shift LEDs
     const speedKmh = telemetry.speedKmh || 0;
     this.elSpeedVal.textContent = String(Math.round(speedKmh));
+
+    if (this.elMachBadge) {
+      const mach = telemetry.mach || 0;
+      const showMach = mach >= 0.80;
+      this.elMachBadge.classList.toggle('hidden', !showMach);
+      if (showMach) {
+        this.elMachBadge.textContent = mach >= 1.0 ? `⚡ MACH ${mach.toFixed(2)}` : `MACH ${mach.toFixed(2)}`;
+        this.elMachBadge.classList.toggle('supersonic', mach >= 1.0);
+      }
+    }
 
     const txType = telemetry.transmissionType || 'SCT';
     const isCvt = txType === 'CVT';

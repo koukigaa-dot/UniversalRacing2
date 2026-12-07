@@ -381,7 +381,7 @@ export const TRANSMISSION_TYPES = [
     downshiftCutDuration: 0.0,
     shiftClutchMin: 1.0,
     shiftThrottleRetain: 1.0,
-    minRatio: 0.58,
+    minRatio: 0.18,
     maxRatio: 3.45,
     supportsManual: false,
     desc: '変速ショック・ラグゼロの無段変速。全開時は最高出力回転数付近を維持',
@@ -647,6 +647,23 @@ export const CIRCUITS = [
     layouts: [
       { id: 'daytona_road', name: 'ロードコース (24h)', lengthM: 5762, elevationM: 4.3, corners: 12, description: 'デイトナ24時間耐久レース仕様の複合コース。フラットなテクニカル・インフィールドから最大31°バンクの高速オーバル区間とル・マンシケイン（バスストップ）へ飛び込む迫力のレイアウト。' },
       { id: 'daytona_oval', name: 'オーバル (Tri-Oval)', lengthM: 4018, elevationM: 4.2, corners: 4, description: 'デイトナ500の舞台となる全長2.5マイルの超高速トライオーバル。コーナー最大31°・フロント18°の急バンクを全開で駆け抜ける超高速バトルが醍醐味。' },
+    ],
+  },
+  {
+    id: 'route20',
+    name: 'スペシャルステージ・ルート20',
+    en: 'Special Stage Route 20 (20km Straight Test Course)',
+    country: 'TEST COURSE',
+    feature: '直線20km・超音速対応',
+    layouts: [
+      {
+        id: 'route20_oval',
+        name: '20km ストレート・テストコース',
+        lengthM: 48740,
+        elevationM: 0.0,
+        corners: 2,
+        description: '片道20,000m（20km）の完全フラット超ロングストレートを2本備えた最高速・超音速アタック専用テストコース。両端は半径1,200m・最大32°バンクの超高速ターンで接続され、1,500km/hオーバーの極限テストに対応。',
+      },
     ],
   },
 ];
@@ -1189,7 +1206,7 @@ export function sanitizeCarSetup(categoryId, rawSetup = null) {
   const defaultRatios = createDefaultGearRatios(gearCount);
   const rawRatios = Array.isArray(merged.gearRatios) ? merged.gearRatios : [];
   const gearRatios = defaultRatios.map((defVal, idx) =>
-    clampNum(rawRatios[idx], 0.55, 4.80, defVal)
+    clampNum(rawRatios[idx], 0.18, 5.50, defVal)
   );
 
   const aspiration = ASPIRATION_TYPES.find((a) => a.id === merged.aspiration)?.id || defaults.aspiration;
@@ -1216,7 +1233,7 @@ export function sanitizeCarSetup(categoryId, rawSetup = null) {
     tcsLevel: Math.round(clampNum(merged.tcsLevel, 0, 5, defaults.tcsLevel)),
     gearCount,
     gearRatios,
-    finalDrive: clampNum(merged.finalDrive, 2.20, 5.80, defaults.finalDrive),
+    finalDrive: clampNum(merged.finalDrive, 0.70, 6.00, defaults.finalDrive),
 
     engineLayout,
     engineTypeId: engine.id,

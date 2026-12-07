@@ -63,8 +63,108 @@ export class VehicleController {
     this._lastBrakeInput = 0;
 
     this.scene.add(this.root);
+    this._setupSonicBoomEffects();
     this.applySetup(initialSetup);
     this.reset();
+  }
+
+  _setupSonicBoomEffects() {
+    // Prandtl-Glauert transonic condensation vapor cone + supersonic Mach shockwave burst ring
+    this.sonicGroup = new THREE.Group();
+    this.sonicGroup.visible = false;
+
+    const outerConeGeo = new THREE.ConeGeometry(3.4, 6.2, 36, 1, true);
+    outerConeGeo.rotateX(Math.PI / 2); // Tip points toward +Z (car forward)
+    this.vaporOuterMat = new THREE.MeshBasicMaterial({
+      color: 0xeef8ff,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.vaporOuterCone = new THREE.Mesh(outerConeGeo, this.vaporOuterMat);
+    this.vaporOuterCone.position.set(0, 0.72, -1.6);
+    this.sonicGroup.add(this.vaporOuterCone);
+
+    const innerConeGeo = new THREE.ConeGeometry(2.3, 4.4, 32, 1, true);
+    innerConeGeo.rotateX(Math.PI / 2);
+    this.vaporInnerMat = new THREE.MeshBasicMaterial({
+      color: 0xbfe9ff,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.vaporInnerCone = new THREE.Mesh(innerConeGeo, this.vaporInnerMat);
+    this.vaporInnerCone.position.set(0, 0.72, -1.1);
+    this.sonicGroup.add(this.vaporInnerCone);
+
+    // Expanding shockwave burst ring triggered right at Mach 1.0 crossing
+    const ringGeo = new THREE.TorusGeometry(1.6, 0.12, 12, 48);
+    this.shockRingMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.shockRing = new THREE.Mesh(ringGeo, this.shockRingMat);
+    this.shockRing.position.set(0, 0.72, 0.2);
+    this.sonicGroup.add(this.shockRing);
+
+    this._shockBurstTimer = 0;
+    this.chassisGroup.add(this.sonicGroup);
+  }
+
+  triggerSonicBoom() {
+    this._shockBurstTimer = 0.55;
+  }
+
+  updateSonicBoomVisual(dt, mach = 0) {
+    if (!this.sonicGroup) return;
+
+    // 1. Expanding shockwave burst ring on Mach 1.0 break
+    if (this._shockBurstTimer > 0) {
+      this._shockBurstTimer = Math.max(0, this._shockBurstTimer - dt);
+      const p = 1 - this._shockBurstTimer / 0.55; // 0 -> 1
+      this.shockRing.visible = true;
+      const sc = 0.8 + p * 4.8;
+      this.shockRing.scale.set(sc, sc, 1 + p * 0.8);
+      this.shockRing.position.z = 0.4 - p * 5.2;
+      this.shockRingMat.opacity = Math.max(0, (1 - p) * (1 - p) * 0.85);
+    } else {
+      this.shockRing.visible = false;
+      this.shockRingMat.opacity = 0;
+    }
+
+    // 2. Transonic Prandtl-Glauert vapor cone (peaks intensely around Mach 0.97..1.05) + subtle supersonic Mach cone (Mach > 1.05)
+    const transonicBell = mach > 0.90 && mach < 1.16
+      ? Math.exp(-Math.pow((mach - 1.005) / 0.055, 2))
+      : 0;
+    const supersonicSustained = mach >= 1.02 ? Math.min(1, (mach - 1.0) * 1.4) * 0.22 : 0;
+    const coneIntensity = Math.max(transonicBell * 0.58, supersonicSustained);
+
+    if (coneIntensity > 0.008) {
+      // Narrow cone angle physically with higher Mach number: sin(mu) = 1 / Mach
+      const machClamped = Math.max(1.0, mach);
+      const radScale = Math.max(0.45, Math.min(1.15, 1.05 / Math.sqrt(machClamped)));
+      const lenScale = 0.85 + Math.min(1.2, (machClamped - 1.0) * 0.9);
+      this.vaporOuterCone.visible = true;
+      this.vaporInnerCone.visible = true;
+      this.vaporOuterCone.scale.set(radScale, radScale, lenScale);
+      this.vaporInnerCone.scale.set(radScale * 0.9, radScale * 0.9, lenScale * 0.95);
+      this.vaporOuterMat.opacity = coneIntensity;
+      this.vaporInnerMat.opacity = coneIntensity * 0.72;
+    } else {
+      this.vaporOuterCone.visible = false;
+      this.vaporInnerCone.visible = false;
+      this.vaporOuterMat.opacity = 0;
+      this.vaporInnerMat.opacity = 0;
+    }
+
+    this.sonicGroup.visible = this._shockBurstTimer > 0 || coneIntensity > 0.008;
   }
 
   _cloneVisualState(vis) {

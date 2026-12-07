@@ -301,6 +301,27 @@
   background: transparent;
 }
 
+/* Transonic / Supersonic Mach Indicator (Transparent) */
+.gt-mach-badge {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: #7ee4ff;
+  background: transparent;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 0 8px rgba(56, 214, 255, 0.85), 0 1px 4px rgba(0, 0, 0, 0.95);
+  line-height: 1.1;
+}
+
+.gt-mach-badge.supersonic {
+  color: #e4b5ff;
+  text-shadow: 0 0 12px rgba(186, 85, 255, 0.95), 0 0 4px rgba(255, 255, 255, 0.9), 0 1px 4px rgba(0, 0, 0, 0.95);
+}
+
+.gt-mach-badge.hidden {
+  display: none;
+}
+
 /* Shift Indicator LED Strip */
 .gt-shift-lights {
   display: flex;

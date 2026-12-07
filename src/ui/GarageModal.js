@@ -699,13 +699,14 @@ export class GarageModal {
             </div>
             <div class="slider-row">
               <span>ファイナルギア比</span>
-              <input type="range" id="sl-final" min="2.20" max="5.80" step="0.05" value="${setup.finalDrive.toFixed(2)}" />
+              <input type="range" id="sl-final" min="0.70" max="6.00" step="0.05" value="${setup.finalDrive.toFixed(2)}" />
               <span class="slider-val" id="val-final">${setup.finalDrive.toFixed(2)}</span>
             </div>`;
         }
         return `
           <div class="garage-dropdown-subhead">
             <span>各ギア右側にレブリミット時の理論最高速 (km/h) を表示</span>
+            <button type="button" id="btn-gear-supersonic" class="gt-btn-sm" style="padding:3px 9px;font-size:0.74rem;">⚡ 超音速ワイド比 (1500+ km/h)</button>
           </div>
           ${setup.gearRatios
             .slice(0, setup.gearCount)
@@ -716,14 +717,14 @@ export class GarageModal {
               return `
               <div class="slider-row">
                 <span>${i + 1} 速ギア比</span>
-                <input type="range" id="sl-gear-${i}" min="0.55" max="4.80" step="0.02" value="${ratio.toFixed(2)}" />
+                <input type="range" id="sl-gear-${i}" min="0.18" max="5.50" step="0.01" value="${ratio.toFixed(2)}" />
                 <span class="slider-val" id="val-gear-${i}">${ratio.toFixed(2)} (${kmh})</span>
               </div>`;
             })
             .join('')}
           <div class="slider-row" style="border-top:1px solid rgba(255,255,255,0.1);margin-top:4px;padding-top:8px;">
             <span>ファイナルギア比</span>
-            <input type="range" id="sl-final" min="2.20" max="5.80" step="0.05" value="${setup.finalDrive.toFixed(2)}" />
+            <input type="range" id="sl-final" min="0.70" max="6.00" step="0.05" value="${setup.finalDrive.toFixed(2)}" />
             <span class="slider-val" id="val-final">${setup.finalDrive.toFixed(2)}</span>
           </div>`;
       }
@@ -1048,6 +1049,30 @@ export class GarageModal {
       };
 
       if (setup.transmissionType !== 'CVT') {
+        const superBtn = document.getElementById('btn-gear-supersonic');
+        superBtn?.addEventListener('click', () => {
+          const s = this.state.carSetup;
+          const vs = getVehicleVisualSpec(s.categoryId);
+          // Target ~1850 km/h top gear even on low-RPM engines using wide geometric progression
+          const targetTopKmh = 1850;
+          const desiredTopTotal = Math.max(
+            0.16,
+            Math.min(0.65, (s.revLimit * 2 * Math.PI * vs.wheelRadius * 60) / (targetTopKmh * 1000))
+          );
+          const finalDrive = Math.round(Math.max(0.75, Math.min(2.20, desiredTopTotal / 0.24)) * 20) / 20;
+          const topRatio = Math.max(0.18, Math.min(0.95, desiredTopTotal / finalDrive));
+          const firstRatio = Math.min(4.2, Math.max(2.4, topRatio * 9.5));
+          const n = s.gearCount;
+          const ratios = [];
+          for (let i = 0; i < n; i++) {
+            const t = n > 1 ? i / (n - 1) : 1;
+            const r = firstRatio * Math.pow(topRatio / firstRatio, t);
+            ratios.push(Math.round(Math.max(0.18, Math.min(5.5, r)) * 100) / 100);
+          }
+          this.state.updateCarSetup({ finalDrive, gearRatios: ratios });
+          this.render();
+        });
+
         for (let i = 0; i < setup.gearCount; i++) {
           this._bindSlider(
             `sl-gear-${i}`,

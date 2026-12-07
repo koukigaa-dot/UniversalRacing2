@@ -527,6 +527,15 @@ class GameApp {
       this.lastGear = telemetry.gear;
     }
 
+    // Trigger Sonic Boom audio, 3D shockwave burst, camera pulse & toast when breaking Mach 1.0!
+    if (telemetry.sonicBoomTriggered) {
+      this.sound.triggerSonicBoom(1.0);
+      this.vehicle.triggerSonicBoom();
+      this.sceneManager.triggerSonicBoomPulse();
+      const machStr = (telemetry.mach || 1.0).toFixed(2);
+      this.ui.showToast(`⚡ SONIC BOOM! 音速突破 (MACH ${machStr} · ${Math.round(telemetry.speedKmh)} km/h)`);
+    }
+
     // Track lap progress & pit service
     if (this.trackCollider && telemetry.surfaceSample) {
       const lapInfo = this.trackCollider.updateLapProgress(dt, telemetry.surfaceSample.frac);
@@ -690,6 +699,7 @@ class GameApp {
       // Smoothly interpolate rendered vehicle pose between 60Hz ticks (eliminates double-image judder!)
       const alpha = pb && !pb.paused && !pb.finished ? this.simAccumulator / REPLAY_DT : 1;
       this.vehicle.renderInterpolated(alpha, pb && !pb.paused ? dt * pb.speed : 0);
+      this.vehicle.updateSonicBoomVisual(pb && !pb.paused ? dt * pb.speed : 0, telemetry?.mach || 0);
 
       const speedKmh = telemetry?.speedKmh || 0;
       this.sceneManager.updateCamera(
@@ -730,6 +740,7 @@ class GameApp {
       // Smoothly interpolate rendered vehicle pose every display frame (60Hz/120Hz/144Hz -> zero double-vision!)
       const alpha = this.simAccumulator / REPLAY_DT;
       this.vehicle.renderInterpolated(alpha, dt);
+      this.vehicle.updateSonicBoomVisual(dt, telemetry?.mach || 0);
 
       this.ui.mobileControls?.updateVisuals();
       if (telemetry) {

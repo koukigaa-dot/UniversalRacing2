@@ -34,7 +34,8 @@ export class SceneManager {
     this.scene.background = new THREE.Color(0x5288d4);
     this.scene.fog = new THREE.FogExp2(0x8cb8eb, 0.0007);
 
-    this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.15, 2500);
+    this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.15, 6500);
+    this._sonicFovPulse = 0;
     this.cameraModeIndex = 0;
     this.replayCameraEnabled = false;
     this._savedDrivingCamIdx = 0;
@@ -232,8 +233,15 @@ export class SceneManager {
     return modes[this.cameraModeIndex % modes.length];
   }
 
+  triggerSonicBoomPulse() {
+    this._sonicFovPulse = 1.0;
+  }
+
   updateCamera(dt, targetObject, mode = 'driving', speedKmh = 0, visualSpec = null) {
     if (!targetObject) return;
+    if (this._sonicFovPulse > 0) {
+      this._sonicFovPulse = Math.max(0, this._sonicFovPulse - dt * 2.8);
+    }
 
     const carPos = targetObject.position;
     const chaseDist = visualSpec?.chaseDist ?? 6.1;
@@ -309,11 +317,12 @@ export class SceneManager {
       return;
     }
 
-    // Subtle speed-based FOV sensation
-    const targetFov = camMode === 'chase'
-      ? Math.min(76, 58 + speedKmh * 0.055)
-      : Math.min(78, 62 + speedKmh * 0.05);
-    this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 6);
+    // Subtle speed-based FOV sensation + crisp Sonic Boom shockwave FOV pulse
+    const sonicBonus = this._sonicFovPulse * this._sonicFovPulse * 11;
+    const targetFov = (camMode === 'chase'
+      ? Math.min(82, 58 + speedKmh * 0.045)
+      : Math.min(84, 62 + speedKmh * 0.04)) + sonicBonus;
+    this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * (this._sonicFovPulse > 0 ? 18 : 6));
     this.camera.updateProjectionMatrix();
 
     if (camMode === 'chase') {

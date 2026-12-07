@@ -166,7 +166,7 @@ export function buildCircuitSceneGroup(trackData, circuitMeta) {
   const pitTex = createPitBoxTexture();
 
   // 1. Unified 2D Heightfield Terrain Mesh (follows layer=0 road heights smoothly & stays safely below all roads/pit lanes)
-  const terrain = _buildHeightfieldTerrain(samples, trackData.pitLane, grassTex);
+  const terrain = _buildHeightfieldTerrain(samples, trackData.pitLane, grassTex, spec.sceneryStyle);
   terrain.mesh.userData.isTerrain = true;
   group.userData.sampleTerrainY = terrain.sampleY;
   group.add(terrain.mesh);
@@ -206,7 +206,8 @@ export function buildCircuitSceneGroup(trackData, circuitMeta) {
  * Strictly ignores `isBridge` (layer 1) segments so terrain stays cleanly below Suzuka's overpass bridge,
  * and depresses vertices underneath all layer=0 road & pit lane corridors so terrain NEVER clips through asphalt!
  */
-function _buildHeightfieldTerrain(samples, pitLane, grassTex) {
+function _buildHeightfieldTerrain(samples, pitLane, grassTex, sceneryStyle = 'open') {
+  const isFlatTestCourse = sceneryStyle === 'testcourse';
   const groundRoadPts = [];
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
 
@@ -302,12 +303,16 @@ function _buildHeightfieldTerrain(samples, pitLane, grassTex) {
     let h = sumW > 0 ? sumWY / sumW : 0;
 
     // Subtle natural rolling hills only far away from the circuit (> 48m from asphalt)
-    if (minDist > 48) {
+    if (!isFlatTestCourse && minDist > 48) {
       const hillBlend = Math.min(1, (minDist - 48) / 140);
       const undulation =
         Math.sin(x * 0.008) * Math.cos(z * 0.008) * 6.5 +
         Math.sin(x * 0.021 + z * 0.017) * 2.5;
       h += undulation * hillBlend;
+    }
+
+    if (isFlatTestCourse) {
+      return -0.35;
     }
 
     // STRICT ROAD CLEARANCE: guarantee terrain sits cleanly beneath road & shoulder so zero grass pokes through asphalt!
@@ -1018,8 +1023,26 @@ function _buildInstancedScenery(samples, pitLane, sceneryStyle, sampleTerrainY) 
     group.add(instBarriers);
   }
 
-  // 2. Instanced Trackside Sponsor Signboards
+  // 2. Instanced Trackside Sponsor Signboards (plus 1km distance boards along the 20km test course!)
   const signPositions = [];
+  if (sceneryStyle === 'testcourse') {
+    // Place crisp distance marker boards every 1,000m along the 20km main straight so supersonic speed feels visceral!
+    const boardMatGeo = new THREE.BoxGeometry(0.4, 2.2, 7.2);
+    for (let km = 1; km <= 19; km++) {
+      const targetDist = km * 1000;
+      const s = samples.find((pt) => pt.dist >= targetDist);
+      if (!s) continue;
+      const tex = createSignTexture(`${km} KM`, '#0c1322', km % 5 === 0 ? '#ff253b' : '#38d6ff');
+      const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.45 });
+      const off = s.width * 0.5 + 8.5;
+      for (const side of [-1, 1]) {
+        const mesh = new THREE.Mesh(boardMatGeo, mat);
+        mesh.position.set(s.x + s.lx * off * side, s.y + 1.8, s.z + s.lz * off * side);
+        mesh.rotation.y = Math.atan2(s.tx, s.tz) + (side > 0 ? Math.PI * 0.5 : -Math.PI * 0.5);
+        group.add(mesh);
+      }
+    }
+  }
   const signStep = Math.max(12, Math.floor(N / 44));
   for (let i = 8; i < N; i += signStep) {
     const s = samples[i];

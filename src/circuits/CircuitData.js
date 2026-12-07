@@ -34,6 +34,7 @@ export const LAYOUT_SPAWN_FRAC = {
   motegi_road: 0.882,      // Straight before Victory Corner chicane
   daytona_road: 0.770,     // Exit of Le Mans Chicane before NASCAR Turn 3-4
   daytona_oval: 0.676,     // Backstretch approach before NASCAR Turn 3-4
+  route20_oval: 0.996,     // Dead-flat straight ~190m before start/finish line facing the full 20km straight!
 };
 
 function smoothStep01(t) {
@@ -86,12 +87,137 @@ function computeBankingRad(layoutId, frac) {
 }
 
 /**
+ * Procedurally constructs the Special Stage Route 20 supersonic test oval:
+ * - Two exact 20,000 m (20 km) dead-straight 6-lane stretches (roadWidth 22 m)
+ * - Two R = 1,200 m banked turns (32° max banking with smooth 400 m entry/exit ramps)
+ * - Start/Finish line placed 450 m onto the main straight so spawning at frac=0.994 starts on dead-flat straight!
+ */
+function buildRoute20Oval() {
+  const straightLen = 20600; // 600m flat run-up & bank-exit + exact 20,000m (20km) straight past start/finish!
+  const turnRadius = 1200;
+  const turnArcLen = Math.PI * turnRadius; // ~3769.91 m
+  const totalLength = straightLen * 2 + turnArcLen * 2; // ~48,739.82 m
+  const startOffsetM = 600; // Start/Finish sits at z=600m (well past 320m bank-exit ramp -> dead flat spawn!)
+  const roadWidth = 22;
+  const maxBankRad = (32 * Math.PI) / 180;
+  const totalSamples = 2400;
+  const samples = [];
+
+  const evalPointAtDist = (rawDist) => {
+    const d = ((rawDist + startOffsetM) % totalLength + totalLength) % totalLength;
+    let x = 0, z = 0, tx = 0, tz = 1, bankRad = 0, curvature = 0;
+
+    if (d < straightLen) {
+      // Main 20km Straight (+Z along x = 0)
+      x = 0;
+      z = d;
+      tx = 0;
+      tz = 1;
+      // Smooth bank exit ramp in first 320m, entry ramp in last 320m (spawn at z~405m is 100% flat!)
+      if (d < 320) {
+        bankRad = maxBankRad * (1 - smoothStep01(d / 320));
+      } else if (d > straightLen - 320) {
+        bankRad = maxBankRad * smoothStep01((d - (straightLen - 320)) / 320);
+      }
+    } else if (d < straightLen + turnArcLen) {
+      // North Banked Turn (CCW left turn around center (turnRadius, straightLen) so +X is Left!)
+      // Three.js +X is Left when moving +Z, so a Left turn curves toward +X!
+      const s = d - straightLen;
+      const theta = s / turnRadius; // 0 .. PI
+      x = turnRadius * (1 - Math.cos(theta));
+      z = straightLen + turnRadius * Math.sin(theta);
+      tx = Math.sin(theta);
+      tz = Math.cos(theta);
+      bankRad = maxBankRad;
+      curvature = -1 / turnRadius;
+    } else if (d < straightLen * 2 + turnArcLen) {
+      // Back 20km Straight (-Z along x = 2 * turnRadius)
+      const s = d - (straightLen + turnArcLen);
+      x = turnRadius * 2;
+      z = straightLen - s;
+      tx = 0;
+      tz = -1;
+      if (s < 350) {
+        bankRad = maxBankRad * (1 - smoothStep01(s / 350));
+      } else if (s > straightLen - 350) {
+        bankRad = maxBankRad * smoothStep01((s - (straightLen - 350)) / 350);
+      }
+    } else {
+      // South Banked Turn (CCW left turn around center (turnRadius, 0))
+      const s = d - (straightLen * 2 + turnArcLen);
+      const theta = s / turnRadius; // 0 .. PI
+      x = turnRadius * (1 + Math.cos(theta));
+      z = -turnRadius * Math.sin(theta);
+      tx = -Math.sin(theta);
+      tz = -Math.cos(theta);
+      bankRad = maxBankRad;
+      curvature = -1 / turnRadius;
+    }
+
+    const lx = tz;
+    const lz = -tx;
+    const bankCenterLift = (roadWidth * 0.5) * Math.abs(Math.tan(bankRad));
+    return { x, y: bankCenterLift, z, tx, ty: 0, tz, lx, lz, bankRad, curvature };
+  };
+
+  for (let i = 0; i < totalSamples; i++) {
+    const frac = i / totalSamples;
+    const dist = frac * totalLength;
+    const pt = evalPointAtDist(dist);
+    samples.push({
+      index: i,
+      x: pt.x,
+      y: pt.y,
+      z: pt.z,
+      tx: pt.tx,
+      ty: pt.ty,
+      tz: pt.tz,
+      lx: pt.lx,
+      lz: pt.lz,
+      curvature: pt.curvature,
+      bankRad: pt.bankRad,
+      dist,
+      frac,
+      width: roadWidth,
+      isBridge: false,
+      isUnderpass: false,
+      layer: 0,
+    });
+  }
+
+  const spec = {
+    roadWidth,
+    pitSide: 1, // Inner apron (+X Left side of main straight)
+    hasOverpass: false,
+    sceneryStyle: 'testcourse',
+    targetLengthM: Math.round(totalLength),
+    isSupersonicTestCourse: true,
+  };
+
+  const pitLane = buildPitLaneSamples(samples, totalLength, spec);
+  return {
+    layoutId: 'route20_oval',
+    spec,
+    samples,
+    totalLength,
+    pitLane,
+    spawnFrac: LAYOUT_SPAWN_FRAC.route20_oval,
+  };
+}
+
+/**
  * Evaluates a real-world 1:1 meter circuit geometry from RealCircuitGeometries.js
  * into dense, smooth closed Catmull-Rom track samples + an accurately proportioned Pit Lane.
  * Pure JS (no Three.js dependency) so TrackCollider & Node verification tests run directly.
  */
 export function buildTrackSamples(layoutId) {
   if (_cache.has(layoutId)) return _cache.get(layoutId);
+
+  if (layoutId === 'route20_oval') {
+    const built = buildRoute20Oval();
+    _cache.set(layoutId, built);
+    return built;
+  }
 
   const geom = REAL_CIRCUIT_GEOMETRIES[layoutId] || REAL_CIRCUIT_GEOMETRIES.suzuka_full;
   const pts = geom.points.map((pt) => ({
@@ -300,5 +426,5 @@ function buildPitLaneSamples(samples, totalLength, spec) {
 }
 
 export function getAllLayoutIds() {
-  return Object.keys(REAL_CIRCUIT_GEOMETRIES);
+  return [...Object.keys(REAL_CIRCUIT_GEOMETRIES), 'route20_oval'];
 }

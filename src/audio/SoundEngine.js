@@ -485,6 +485,63 @@ export class SoundEngine {
   }
 
   /**
+   * Synthesizes a realistic double-crack N-wave Sonic Boom (bow shock + tail shock + sub-bass ground rumble)
+   * when breaking Mach 1.0 (or when passing a trackside TV camera at supersonic speed!).
+   */
+  triggerSonicBoom(intensity = 1.0) {
+    if (!this.initialized || !this.ctx || !this.active || this.muted) return;
+    if (this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const amp = Math.max(0.25, Math.min(1.4, intensity));
+    const dest = this.masterGain || this.ctx.destination;
+
+    // 1. Authentic N-wave Double Boom (bow shock @ 0ms + tail shock @ 62ms)
+    const crackOffsets = [0, 0.062];
+    crackOffsets.forEach((off, idx) => {
+      const t0 = now + off;
+      const gainScale = idx === 0 ? 1.0 : 0.78;
+
+      // Sharp pressurized shock crack (broadband burst through resonant low-mid filter)
+      if (this._noiseBuffer) {
+        const src = this.ctx.createBufferSource();
+        src.buffer = this._noiseBuffer;
+        const lp = this.ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(idx === 0 ? 3800 : 2800, t0);
+        lp.frequency.exponentialRampToValueAtTime(140, t0 + 0.55);
+        lp.Q.value = 1.1;
+
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.001, t0);
+        g.gain.linearRampToValueAtTime(0.75 * amp * gainScale, t0 + 0.006);
+        g.gain.exponentialRampToValueAtTime(0.001, t0 + (idx === 0 ? 0.65 : 0.85));
+
+        src.connect(lp);
+        lp.connect(g);
+        g.connect(dest);
+        src.start(t0);
+        src.stop(t0 + 0.9);
+      }
+
+      // Chest-thumping sub-bass pressure thud (96 Hz -> 22 Hz)
+      const sub = this.ctx.createOscillator();
+      sub.type = idx === 0 ? 'sine' : 'triangle';
+      sub.frequency.setValueAtTime(idx === 0 ? 96 : 74, t0);
+      sub.frequency.exponentialRampToValueAtTime(22, t0 + 0.65);
+
+      const subGain = this.ctx.createGain();
+      subGain.gain.setValueAtTime(0.001, t0);
+      subGain.gain.linearRampToValueAtTime(0.68 * amp * gainScale, t0 + 0.008);
+      subGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.92);
+
+      sub.connect(subGain);
+      subGain.connect(dest);
+      sub.start(t0);
+      sub.stop(t0 + 0.95);
+    });
+  }
+
+  /**
    * Positions the 3D sound source on the vehicle, positions the AudioListener at the active camera,
    * applies distance-dependent atmospheric air absorption, and computes exact radial Doppler shift.
    */

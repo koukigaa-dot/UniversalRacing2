@@ -134,6 +134,10 @@ export class VehiclePhysics {
     this.currentBankLeftDot = 1;
     this.currentBankFwdDot = 0;
     this.currentBankNormalBoostN = 0;
+    this._sonicArmed = true;
+    this._pendingSonicBoom = false;
+    this.currentMach = 0;
+    this.speedOfSoundMs = 345.8;
 
     // Immediately align spawn height & pitch/roll to banked or sloped track surfaces
     if (this.surfaceSampler) {
@@ -218,10 +222,11 @@ export class VehiclePhysics {
     const speedMag = Math.hypot(this.localVz, this.localVx);
 
     // 1. Speed-sensitive steering envelope + oversteer-aware caster self-aligning assistance
-    // Full lock (~32 deg) for tight hairpins, refined precision at 180-350+ km/h without starving cornering G
+    // Full lock (~32 deg) for tight hairpins, ultra-steady precision all the way past supersonic speeds (1500+ km/h)
     const maxSteerLow = 0.56;
+    const minSteerFloor = speedMag > 130 ? 0.012 : 0.046;
     const speedSteerLimit = Math.max(
-      0.046,
+      minSteerFloor,
       maxSteerLow / (1 + speedMag * 0.016 + speedMag * speedMag * 0.00165)
     );
     const beta = this.localVz > 6 ? Math.atan2(this.localVx, this.localVz) : 0;
@@ -254,12 +259,16 @@ export class VehiclePhysics {
       : 18.0;
     this.steerAngle += (targetSteerAngle - this.steerAngle) * Math.min(1, dt * steerResponseRate);
 
-    // 2. Aerodynamics (Downforce & Drag proportional to v^2, calibrated to realistic L/D ratios)
-    // Sports ~260kg @250km/h, GT3 ~700kg @250km/h, Prototype ~1800kg @300km/h, Formula ~2700kg @300km/h
+    // 2. Aerodynamics (Downforce & Drag proportional to v^2 below 450 km/h; streamlined ground-effect envelope for supersonic runs)
     const vForwardPos = Math.max(0, this.localVz);
     const vSq = vForwardPos * vForwardPos;
-    this.frontDownforceN = (this.setup.downforceFront + this.cat.baseDownforce * 16) * 0.0022 * vSq;
-    this.rearDownforceN = (this.setup.downforceRear + this.cat.baseDownforce * 24) * 0.0029 * vSq;
+    const dfVSq = Math.min(vSq, 165 * 165); // Cap extreme supersonic downforce so suspension stays composed at 1500+ km/h
+    // Drag-free underbody Venturi ground-effect above 110 m/s (~400 km/h) keeps tires planted for 1500+ km/h traction
+    const supersonicGroundEffectN = vForwardPos > 110
+      ? Math.min(28000, (vForwardPos - 110) * 110)
+      : 0;
+    this.frontDownforceN = (this.setup.downforceFront + this.cat.baseDownforce * 16) * 0.0022 * dfVSq + supersonicGroundEffectN * 0.46;
+    this.rearDownforceN = (this.setup.downforceRear + this.cat.baseDownforce * 24) * 0.0029 * dfVSq + supersonicGroundEffectN * 0.54;
 
     // Active Rear Suction Fan (Red Bull X2014 Fan Car): speed-independent ground-effect suction scaling with engine RPM (zero aero drag!)
     if (this.cat.fanSuctionN > 0 && this.fuelL > 0.0001) {
@@ -272,7 +281,9 @@ export class VehiclePhysics {
     const totalDfSetting = this.setup.downforceFront + this.setup.downforceRear;
     const airDensityHalf = 0.6125; // 0.5 * 1.225 kg/m^3
     const aeroDragArea = this.cat.baseDragArea + totalDfSetting * 0.00026;
-    const dragForceN = airDensityHalf * aeroDragArea * speedMag * speedMag;
+    // Exact v^2 drag up to 125 m/s (450 km/h); streamlined compression above 125 m/s allows hyper-tuned builds to break Mach 1+ & 1500+ km/h
+    const effectiveDragV = speedMag <= 125 ? speedMag : 125 + Math.sqrt((speedMag - 125) * 14);
+    const dragForceN = airDensityHalf * aeroDragArea * effectiveDragV * effectiveDragV;
 
     // 3. Suspension & 4-wheel vertical loads Fz (including banked-oval centripetal normal load boost & road-plane G)
     const bankCos = Math.cos(this.currentBankRad);
@@ -351,11 +362,12 @@ export class VehiclePhysics {
 
     const engOut = this.engine.update(dt, engineThrottle, input.brake, drivenOmega, this.localVz);
 
-    // 4c. Fuel consumption proportional to power output & throttle demand
+    // 4c. Fuel consumption proportional to power output & throttle demand (capped gently at extreme multi-thousand PS builds)
     if (hasFuel) {
-      const burnRateLps =
+      const rawBurn =
         (0.0006 + Math.pow(Math.max(0, engOut.powerPS), 0.90) * 0.00032) *
         (0.22 + 0.78 * engineThrottle);
+      const burnRateLps = Math.min(0.38, rawBurn);
       this.fuelRateLps = burnRateLps;
       this.fuelL = Math.max(0, this.fuelL - burnRateLps * dt);
     } else {
@@ -517,8 +529,8 @@ export class VehiclePhysics {
       if (driverBrakeNm > 50 && prevOmega * this.wheelOmega[key] < 0) {
         this.wheelOmega[key] = 0;
       }
-      // Sanity clamp to prevent numeric overflow without imposing an artificial top-speed wall
-      this.wheelOmega[key] = Math.max(-400, Math.min(1500, this.wheelOmega[key]));
+      // Sanity clamp to prevent numeric overflow without imposing an artificial top-speed wall (supports 1500-4000+ km/h)
+      this.wheelOmega[key] = Math.max(-400, Math.min(4500, this.wheelOmega[key]));
       this.wheelSpinAngle[key] += this.wheelOmega[key] * dt;
 
       // Rotate wheel forces back into car frame (+X Left, +Z Forward)
@@ -549,7 +561,7 @@ export class VehiclePhysics {
 
     // 7. Aerodynamic drag, off-track gravel/grass drag, toe scrub & real track slope gravity
     if (speedMag > 0.05) {
-      const toeScrubDrag = (Math.abs(this.setup.frontToeDeg) + Math.abs(this.setup.rearToeDeg)) * 18 * speedMag;
+      const toeScrubDrag = (Math.abs(this.setup.frontToeDeg) + Math.abs(this.setup.rearToeDeg)) * 18 * Math.min(speedMag, 120);
       const offTrackDrag = this.currentExtraDrag * Math.min(1, speedMag * 0.25) + this.currentExtraDrag * 0.022 * speedMag;
       const totalDrag = dragForceN + toeScrubDrag + offTrackDrag;
       sumFxCar -= (this.localVx / speedMag) * totalDrag;
@@ -615,6 +627,17 @@ export class VehiclePhysics {
     this.heading += this.yawRate * dt;
     this.position.x += this.vxWorld * dt;
     this.position.z += this.vzWorld * dt;
+
+    // Mach number & Sonic Boom crossing detection (speed of sound varies realistically with air temperature)
+    const airTempC = this.weather?.airTempC ?? 22;
+    this.speedOfSoundMs = 331.3 + 0.606 * airTempC;
+    this.currentMach = newSpeed / this.speedOfSoundMs;
+    if (this._sonicArmed && this.currentMach >= 1.0) {
+      this._sonicArmed = false;
+      this._pendingSonicBoom = true;
+    } else if (!this._sonicArmed && this.currentMach < 0.90) {
+      this._sonicArmed = true;
+    }
 
     // 9. Query surface elevation, slope, surface type & guardrail/bridge parapet collisions
     if (this.surfaceSampler) {
@@ -723,9 +746,15 @@ export class VehiclePhysics {
     const theoreticalTopKmh =
       ((this.setup.revLimit / (topGearRatio * finalDrive)) * 2 * Math.PI * this.wheelRadius * 60) / 1000;
 
+    const sonicBoomTriggered = this._pendingSonicBoom;
+    this._pendingSonicBoom = false;
+
     return {
       speedKmh: speedMs * 3.6,
       speedMs,
+      mach: this.currentMach || speedMs / (this.speedOfSoundMs || 344.6),
+      speedOfSoundMs: this.speedOfSoundMs || 344.6,
+      sonicBoomTriggered,
       theoreticalTopKmh,
       rpm: this.engine.rpm,
       revLimit: this.setup.revLimit,
