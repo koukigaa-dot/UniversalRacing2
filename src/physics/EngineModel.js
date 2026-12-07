@@ -12,7 +12,7 @@ import {
 
 /**
  * Engine & Transmission Physics Model
- * - Supports all 14 engine architectures with displacement-governed realistic VE torque curves
+ * - Supports all 15 engine architectures with displacement-governed realistic VE torque curves
  * - Forced induction simulation: NA, Turbocharger (low/mid/high spool lag & boost), Supercharger (zero-lag belt boost)
  * - Transmission architectures:
  *     - SCT (Single-Clutch Transmission): authentic clutch disengagement & shift lag (220ms up / 180ms down), AT/MT selectable
@@ -25,8 +25,8 @@ export class EngineModel {
     this.setup = setup;
     this.engineSpec = getEffectiveEngineSpec(setup);
     this.txSpec = getTransmissionById(setup.transmissionType);
-    this.peakPowerRpm = computeEngineDynoCurve(setup, 48).peakPowerRpm;
-    this.idleRpm = 1000;
+    this.peakPowerRpm = computeEngineDynoCurve(setup, 90).peakPowerRpm;
+    this.idleRpm = this.engineSpec.idleRpm ?? 1000;
     this.rpm = this.idleRpm;
     this.gear = 1; // -1 = R, 0 = N, 1..gearCount (CVT uses 1 = D)
     this.cvtRatio = 2.85;
@@ -44,13 +44,14 @@ export class EngineModel {
     this.setup = setup;
     this.engineSpec = getEffectiveEngineSpec(setup);
     this.txSpec = getTransmissionById(setup.transmissionType);
-    this.peakPowerRpm = computeEngineDynoCurve(setup, 48).peakPowerRpm;
+    this.peakPowerRpm = computeEngineDynoCurve(setup, 90).peakPowerRpm;
+    this.idleRpm = this.engineSpec.idleRpm ?? 1000;
     if (this.txSpec.id === 'CVT') {
       if (this.gear > 1) this.gear = 1;
     } else if (this.gear > setup.gearCount) {
       this.gear = setup.gearCount;
     }
-    this.rpm = Math.min(this.rpm, setup.revLimit);
+    this.rpm = Math.max(this.idleRpm, Math.min(this.rpm, setup.revLimit));
     this.revLimiterActive = false;
     this.revLimiterTimer = 0;
     this.shiftTimer = 0;
@@ -117,7 +118,9 @@ export class EngineModel {
     this.revLimiterTimer = 0;
     // Slight throttle blip feel on downshift
     if (this.gear >= 1) {
-      this.rpm = Math.min(this.setup.revLimit * 0.96, this.rpm + (this.txSpec.id === 'DCT' ? 750 : 600));
+      const revSpan = Math.max(20, this.setup.revLimit - this.idleRpm);
+      const blip = Math.min(this.txSpec.id === 'DCT' ? 750 : 600, revSpan * 0.10);
+      this.rpm = Math.min(this.setup.revLimit * 0.96, this.rpm + blip);
     }
     return true;
   }
@@ -175,6 +178,8 @@ export class EngineModel {
     if (this.autoShiftCooldown > 0) this.autoShiftCooldown = Math.max(0, this.autoShiftCooldown - dt);
 
     const revLimit = this.setup.revLimit;
+    const revSpan = Math.max(20, revLimit - this.idleRpm);
+    const ratioScale = this.engineSpec.gearRatioScale ?? 1.0;
     const isCvt = this.txSpec.id === 'CVT';
 
     // Transmission shifting / CVT stepless pulley ratio control
@@ -189,13 +194,16 @@ export class EngineModel {
         // WOT holds peak-power RPM; partial throttle glides smoothly at lower cruise RPM
         const minR = this.txSpec.minRatio || 0.58;
         const maxR = this.txSpec.maxRatio || 3.45;
-        const optimalHighRpm = Math.min(revLimit * 0.935, Math.max(this.idleRpm + 1500, this.peakPowerRpm));
+        const optimalHighRpm = Math.min(revLimit * 0.94, Math.max(this.idleRpm + revSpan * 0.20, this.peakPowerRpm));
         const speedNorm = Math.min(1, Math.abs(vehicleSpeedMs) / 70);
-        const cruiseRpm = this.idleRpm + 750 + speedNorm * (optimalHighRpm - this.idleRpm) * 0.38;
+        const cruiseRpm = this.idleRpm + revSpan * 0.10 + speedNorm * (optimalHighRpm - this.idleRpm) * 0.38;
         const targetRpm = cruiseRpm + (optimalHighRpm - cruiseRpm) * Math.pow(throttle, 0.78);
         const wheelRpm = Math.abs(drivenWheelOmega) * (60 / (2 * Math.PI));
         const desiredTotalRatio = targetRpm / Math.max(85, wheelRpm);
-        const desiredPulley = Math.max(minR, Math.min(maxR, desiredTotalRatio / Math.max(0.5, this.setup.finalDrive)));
+        const desiredPulley = Math.max(
+          minR,
+          Math.min(maxR, desiredTotalRatio / Math.max(0.002, this.setup.finalDrive * ratioScale))
+        );
         this.cvtRatio += (desiredPulley - this.cvtRatio) * Math.min(1, dt * 6.5);
       }
     } else if (this.setup.shiftMode === 'AT' && this.autoShiftCooldown <= 0) {
@@ -220,11 +228,13 @@ export class EngineModel {
     }
 
     const gearRatio = this.getGearRatio(this.gear);
-    const totalRatio = gearRatio * this.setup.finalDrive;
+    const totalRatio = gearRatio * this.setup.finalDrive * ratioScale;
     const isShifting = this.shiftTimer > 0;
     const effectiveThrottle = isShifting ? throttle * (this.txSpec.shiftThrottleRetain ?? 0) : throttle;
 
     // Soft/hard fuel-cut rev limiter bounce (always recovers once RPM drops below hysteresis band)
+    const revHysteresis = Math.max(1.5, Math.min(120, revSpan * 0.02));
+    const revOvershoot = Math.max(3, Math.min(220, revSpan * 0.03));
     if (this.rpm >= revLimit) {
       this.revLimiterActive = true;
       this.revLimiterTimer = 0.055;
@@ -232,12 +242,12 @@ export class EngineModel {
       if (this.revLimiterTimer > 0) {
         this.revLimiterTimer = Math.max(0, this.revLimiterTimer - dt);
       }
-      if (this.revLimiterActive && this.revLimiterTimer <= 0 && this.rpm < revLimit - 120) {
+      if (this.revLimiterActive && this.revLimiterTimer <= 0 && this.rpm < revLimit - revHysteresis) {
         this.revLimiterActive = false;
       }
     }
 
-    const rpmFrac = (this.rpm - this.idleRpm) / Math.max(1000, revLimit - this.idleRpm);
+    const rpmFrac = (this.rpm - this.idleRpm) / revSpan;
 
     // Real-time forced-induction boost spool simulation (NA / Turbo low-mid-high / Supercharger)
     const asp = this.setup.aspiration || 'NA';
@@ -264,8 +274,10 @@ export class EngineModel {
     const curveOut = computeEngineOutputAtRpm(this.setup, this.rpm, this.currentBoostBar);
     const maxCurveTorqueKgfm = curveOut.torqueKgfm;
 
-    // Engine braking friction torque when lifting off throttle (scales gently with displacement/base torque)
-    const engineDragKgfm = (0.045 + 0.095 * Math.max(0, rpmFrac)) * this.setup.maxTorque;
+    // Engine braking friction torque when lifting off throttle (scales gently with displacement/base torque;
+    // ultra-low-RPM marine monsters cap pumping drag so fuel-cut rev limiter never locks driven wheels backwards)
+    const dragTorqueBase = this.idleRpm < 500 ? Math.min(this.setup.maxTorque, 4500) : this.setup.maxTorque;
+    const engineDragKgfm = (0.045 + 0.095 * Math.max(0, rpmFrac)) * dragTorqueBase;
 
     let netTorqueKgfm = 0;
     if (this.revLimiterActive) {
@@ -274,17 +286,20 @@ export class EngineModel {
       netTorqueKgfm = maxCurveTorqueKgfm * effectiveThrottle - engineDragKgfm * (1 - effectiveThrottle);
     }
 
-    // Engine inertia (higher cylinder count / rotary revs slightly quicker)
-    const flywheelInertia = this.engineSpec.family === 'rotary' ? 0.14 : 0.22;
+    // Engine inertia (higher cylinder count / rotary revs quicker; giant ultra-low-RPM marine engines carry massive rotating inertia)
+    let flywheelInertia = this.engineSpec.family === 'rotary' ? 0.14 : 0.22;
+    if (this.idleRpm < 500) {
+      flywheelInertia = Math.max(0.22, (this.setup.maxTorque * 9.80665) / (Math.max(40, revSpan) * (Math.PI / 30) * 1.35));
+    }
 
-    if (this.gear === 0 || Math.abs(totalRatio) < 0.01) {
+    if (this.gear === 0 || Math.abs(totalRatio) < 0.0005) {
       // Neutral: free revving
       const rpmAccel = (netTorqueKgfm * 9.80665) / flywheelInertia;
       this.rpm += (rpmAccel * 60) / (2 * Math.PI) * dt;
       if (this.rpm < this.idleRpm) {
         this.rpm += (this.idleRpm - this.rpm) * Math.min(1, dt * 15);
       }
-      this.rpm = Math.min(revLimit + 180, Math.max(700, this.rpm));
+      this.rpm = Math.min(revLimit + revOvershoot, Math.max(this.idleRpm * 0.7, this.rpm));
       this.currentTorqueKgfm = Math.max(0, netTorqueKgfm);
       this.currentPowerPS = Math.max(0, computeHorsepowerPS(this.currentTorqueKgfm, this.rpm));
       return {
@@ -307,7 +322,7 @@ export class EngineModel {
       this.clutchEngagement = Math.min(1, 0.35 + (launchSpeed / 3.5) * 0.65);
       const launchTargetRpm = Math.max(
         wheelCoupledRpm,
-        this.idleRpm + effectiveThrottle * (revLimit * 0.32)
+        this.idleRpm + effectiveThrottle * (revSpan * 0.35)
       );
       this.rpm += (launchTargetRpm - this.rpm) * Math.min(1, dt * 12);
     } else {
@@ -318,7 +333,7 @@ export class EngineModel {
       this.rpm += (targetRpm - this.rpm) * Math.min(1, dt * syncRate);
     }
 
-    this.rpm = Math.max(this.idleRpm * 0.85, Math.min(revLimit + 220, this.rpm));
+    this.rpm = Math.max(this.idleRpm * 0.85, Math.min(revLimit + revOvershoot, this.rpm));
 
     const drivetrainEfficiency = 0.88;
     const outputTorqueKgfm = Math.max(0, netTorqueKgfm);

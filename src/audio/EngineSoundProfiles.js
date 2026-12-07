@@ -1,5 +1,5 @@
 /**
- * Acoustic & Physical Modeling Synthesis Profiles for all 14 Engine Architectures.
+ * Acoustic & Physical Modeling Synthesis Profiles for all 15 Engine Architectures.
  * - firingAnglesDeg / firingBanks: Exact 720-degree 4-stroke cycle firing timings & Left/Right exhaust bank routing
  * - bankDelayMsA / bankDelayMsB / tailDelayMs / pipeFeedback: Exhaust manifold & tailpipe acoustic waveguide geometry
  * - pulseWidthDeg / pulseSharpness / rotaryMode: Cylinder blowdown pressure curve shape
@@ -84,6 +84,36 @@ export const ENGINE_SOUND_PROFILES = {
     rotaryBrap: 0,
     turboWhine: 0.12,
     exhaustCrack: 0.50,
+  },
+  I14: {
+    name: 'Inline-14 Giant Marine Diesel (25L)',
+    orders: [3.5, 7.0, 14.0, 28.0],
+    gains: [0.58, 0.52, 0.34, 0.18],
+    waveType: 'v8_muscle',
+    detuneCents: [-8, 0, 5, -6],
+    // 14 evenly spaced firing intervals across 720° (every 51.43° crank) — massive low-RPM seismic marine diesel thunder
+    firingAnglesDeg: [
+      0, 51.43, 102.86, 154.29, 205.71, 257.14, 308.57,
+      360, 411.43, 462.86, 514.29, 565.71, 617.14, 668.57,
+    ],
+    firingBanks: [0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1],
+    pulseWidthDeg: 42,
+    pulseSharpness: 1.55,
+    rotaryMode: false,
+    bankDelayMsA: 7.4,
+    bankDelayMsB: 8.3,
+    tailDelayMs: 14.6,
+    pipeFeedback: 0.54,
+    intakeLevel: 0.56,
+    subBassGain: 0.92,
+    formants: [
+      { freqBase: 92, freqRpm: 165, q: 1.85, gain: 0.96 },
+      { freqBase: 310, freqRpm: 540, q: 2.1, gain: 0.62 },
+    ],
+    drive: 3.35,
+    rotaryBrap: 0,
+    turboWhine: 0.32,
+    exhaustCrack: 0.45,
   },
   F4: {
     name: 'Flat-4 Boxer',

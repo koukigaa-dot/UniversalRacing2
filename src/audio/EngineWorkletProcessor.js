@@ -107,6 +107,7 @@ export class EngineWorkletCore {
     // Smoothed live telemetry state
     this.rpm = 1000;
     this.targetRpm = 1000;
+    this.idleRpm = 1000;
     this.revLimit = 9000;
     this.throttle = 0;
     this.targetThrottle = 0;
@@ -192,6 +193,8 @@ export class EngineWorkletCore {
     // Sub-harmonic crank pressure oscillator (adds realistic physical chest thump without organ buzz)
     this.crankSubPhase = 0;
     this.brapLfoPhase = 0;
+    this.dieselKnockEnv = 0;
+    this.dieselKnockPhase = 0;
 
     // Rev-limiter ignition-cut counter
     this.revCutActive = false;
@@ -294,8 +297,9 @@ export class EngineWorkletCore {
   }
 
   setTelemetry(msg) {
-    if (Number.isFinite(msg.rpm)) this.targetRpm = clamp(msg.rpm, 600, 24000);
-    if (Number.isFinite(msg.revLimit)) this.revLimit = clamp(msg.revLimit, 4000, 23000);
+    if (Number.isFinite(msg.rpm)) this.targetRpm = clamp(msg.rpm, 10, 24000);
+    if (Number.isFinite(msg.idleRpm)) this.idleRpm = clamp(msg.idleRpm, 5, 3000);
+    if (Number.isFinite(msg.revLimit)) this.revLimit = clamp(msg.revLimit, 60, 23000);
     if (Number.isFinite(msg.throttle)) this.targetThrottle = clamp(msg.throttle, 0, 1);
     if (Number.isFinite(msg.speedKmh)) this.targetSpeedKmh = Math.max(0, msg.speedKmh);
     if (Number.isFinite(msg.gear)) this.gear = msg.gear;
@@ -326,11 +330,14 @@ export class EngineWorkletCore {
     const dop = this.dopplerRatio;
     // Scale exhaust body & manifold formants by Doppler ratio so full exhaust timbre shifts during high-speed flybys!
     const firingHz = (this.rpm / 120) * this.cylCount * dop;
-    const fBody = clamp((280 + throttle * 380) * dop + firingHz * 1.45, 140, 4800);
+    const isLowRpmEngine = this.revLimit <= 500;
+    const fBody = isLowRpmEngine
+      ? clamp((115 + throttle * 185 + rpmFrac * 140) * dop, 75, 1600)
+      : clamp((280 + throttle * 380) * dop + firingHz * 1.45, 140, 4800);
     this.svfBody.setParams(fBody, 0.85, sr);
 
-    const f1 = clamp((this.formant1Base + this.formant1Rpm * rpmFrac + throttle * 240) * dop, 110, 7600);
-    const f2 = clamp((this.formant2Base + this.formant2Rpm * rpmFrac + throttle * 460) * dop, 320, 11800);
+    const f1 = clamp((this.formant1Base + this.formant1Rpm * rpmFrac + throttle * (isLowRpmEngine ? 95 : 240)) * dop, 70, 7600);
+    const f2 = clamp((this.formant2Base + this.formant2Rpm * rpmFrac + throttle * (isLowRpmEngine ? 190 : 460)) * dop, 200, 11800);
     this.svfFormant1.setParams(f1, this.formant1Q, sr);
     this.svfFormant2.setParams(f2, this.formant2Q, sr);
 
@@ -392,7 +399,9 @@ export class EngineWorkletCore {
       const delaySamplesA = baseDelaySamplesA * invDop;
       const delaySamplesB = baseDelaySamplesB * invDop;
       const revLimit = this.revLimit;
-      const rpmFrac = clamp((rpm - 850) / Math.max(1200, revLimit - 850), 0, 1.08);
+      const isLowRpmEngine = revLimit <= 500;
+      const rpmBase = this.idleRpm * 0.85;
+      const rpmFrac = clamp((rpm - rpmBase) / Math.max(20, revLimit - rpmBase), 0, 1.08);
       const thr = this.throttle;
       const aspMode = this.aspirationMode; // 0=NA, 1=TB, 2=SC
       const boostNorm = this.maxBoostBar > 0.05 ? clamp(this.liveBoostBar / this.maxBoostBar, 0, 1.2) : 0;
@@ -482,6 +491,10 @@ export class EngineWorkletCore {
             const loadPressure = 0.62 + 0.62 * Math.pow(thr, 0.72);
             this.cylPulseAmp[c] = this.cylGainVar[c] * randVar * loadPressure * brapGate;
             this.cylPulseSharp[c] = this.pulseSharpness * aspSharpMult * (0.88 + 0.35 * thr);
+            if (isLowRpmEngine) {
+              // Massive compression-ignition diesel knock & pressure wave per cylinder firing
+              this.dieselKnockEnv = Math.min(1.6, this.dieselKnockEnv * 0.35 + (0.68 + 0.52 * thr) * randVar);
+            }
           }
         }
 
@@ -526,10 +539,37 @@ export class EngineWorkletCore {
       intakeSum *= cylNorm;
 
       // Subtle low-frequency crankshaft pressure thump (physical cylinder-block vibration, Doppler-shifted)
-      const crankFreq = Math.min(720, (rpm / 60) * Math.min(4, this.cylCount * 0.25) * dop);
-      this.crankSubPhase += crankFreq * invSr;
-      if (this.crankSubPhase >= 1) this.crankSubPhase -= 1;
-      const crankSub = Math.sin(this.crankSubPhase * TWO_PI) * this.subBassGain * (0.28 + 0.55 * thr) * brapGate;
+      let crankSub;
+      if (isLowRpmEngine) {
+        // Ultra-low-RPM marine diesel: seismic 38–88 Hz sub-bass throb + per-cylinder diesel ignition knock
+        const subHz = clamp((38 + rpmFrac * 48) * dop, 28, 140);
+        this.crankSubPhase += subHz * invSr;
+        if (this.crankSubPhase >= 1) this.crankSubPhase -= 1;
+        const knockHz = clamp((72 + rpmFrac * 95 + thr * 40) * dop, 48, 280);
+        this.dieselKnockPhase += knockHz * invSr;
+        if (this.dieselKnockPhase >= 1) this.dieselKnockPhase -= 1;
+        const knockWave =
+          (Math.sin(this.dieselKnockPhase * TWO_PI) * 0.68 +
+            Math.sin(this.dieselKnockPhase * TWO_PI * 2.02) * 0.32 +
+            this._rand() * 0.22) *
+          this.dieselKnockEnv;
+        this.dieselKnockEnv *= Math.exp(-(14 + rpmFrac * 18) * invSr);
+        const throb = 0.45 + 0.55 * Math.min(1.2, this.dieselKnockEnv);
+        crankSub =
+          (Math.sin(this.crankSubPhase * TWO_PI) * 0.75 +
+            Math.sin(this.crankSubPhase * TWO_PI * 2.0) * 0.32) *
+            this.subBassGain *
+            (0.45 + 0.55 * thr) *
+            throb +
+          knockWave * 0.85;
+        bankASum += knockWave * 0.42;
+        bankBSum += knockWave * 0.38;
+      } else {
+        const crankFreq = Math.min(720, (rpm / 60) * Math.min(4, this.cylCount * 0.25) * dop);
+        this.crankSubPhase += crankFreq * invSr;
+        if (this.crankSubPhase >= 1) this.crankSubPhase -= 1;
+        crankSub = Math.sin(this.crankSubPhase * TWO_PI) * this.subBassGain * (0.28 + 0.55 * thr) * brapGate;
+      }
 
       // ==================== EXHAUST OVERRUN BURBLE & SHIFT POPS ====================
       if (this.popCooldown > 0) this.popCooldown -= invSr;

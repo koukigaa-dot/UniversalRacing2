@@ -116,6 +116,7 @@ class GameApp {
 
   startGarageRevPreview(engineTypeId, revLimit, setupSnap = null) {
     const s = setupSnap || this.state.carSetup;
+    const eng = getEngineById(engineTypeId);
     this.sound.unlock();
     this.sound.setVehicleCategory(s.categoryId);
     this.sound.setAspiration(s.aspiration, s.turboType, s.boostBar);
@@ -124,6 +125,7 @@ class GameApp {
     this.revPreviewState = {
       elapsed: 0,
       duration: 2.6,
+      idleRpm: eng.idleRpm ?? 1000,
       revLimit,
       engineTypeId,
       aspiration: s.aspiration || 'NA',
@@ -617,21 +619,24 @@ class GameApp {
     }
 
     const t = st.elapsed;
-    let rpm = 1200;
+    const baseIdle = st.idleRpm ?? 1000;
+    const idleStart = baseIdle * 1.25;
+    const idleEnd = baseIdle * 1.3;
+    let rpm = idleStart;
     let throttle = 0;
     if (t < 0.35) {
-      rpm = 1250;
+      rpm = idleStart;
       throttle = 0.08;
     } else if (t < 1.45) {
       const u = (t - 0.35) / 1.1;
-      rpm = 1250 + (st.revLimit - 1150) * Math.pow(u, 0.85);
+      rpm = idleStart + Math.max(0, st.revLimit - idleStart) * Math.pow(u, 0.85);
       throttle = 1.0;
     } else if (t < 1.75) {
       rpm = st.revLimit;
       throttle = 0.95;
     } else {
       const u = (t - 1.75) / (st.duration - 1.75);
-      rpm = st.revLimit - (st.revLimit - 1300) * Math.pow(u, 0.65);
+      rpm = st.revLimit - Math.max(0, st.revLimit - idleEnd) * Math.pow(u, 0.65);
       throttle = 0.0;
     }
 
@@ -649,6 +654,7 @@ class GameApp {
     this.sound.update(
       {
         rpm,
+        idleRpm: baseIdle,
         revLimit: st.revLimit,
         throttle,
         speedKmh: 0,

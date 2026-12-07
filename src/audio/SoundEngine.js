@@ -633,9 +633,11 @@ export class SoundEngine {
     const now = this.ctx.currentTime;
     const p = this.profile;
 
-    const rpm = Math.max(700, telemetry.rpm || 1000);
-    const revLimit = Math.max(5000, telemetry.revLimit || 9000);
-    const rpmFrac = Math.max(0, Math.min(1.05, (rpm - 900) / (revLimit - 900)));
+    const idleRpm = telemetry.idleRpm ?? 1000;
+    const rpm = Math.max(10, telemetry.rpm || idleRpm);
+    const revLimit = Math.max(60, telemetry.revLimit || 9000);
+    const rpmBase = idleRpm * 0.9;
+    const rpmFrac = Math.max(0, Math.min(1.05, (rpm - rpmBase) / Math.max(20, revLimit - rpmBase)));
     const throttle = Math.max(0, Math.min(1, telemetry.throttle || 0));
     const speedKmh = telemetry.speedKmh || 0;
     const gear = telemetry.gear ?? 1;
@@ -656,6 +658,7 @@ export class SoundEngine {
       this.workletNode.port.postMessage({
         type: 'telemetry',
         rpm,
+        idleRpm,
         revLimit,
         throttle,
         speedKmh,

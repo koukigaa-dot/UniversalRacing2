@@ -327,7 +327,10 @@ export class VehiclePhysics {
       const slipThresholds = [0, 0.13, 0.10, 0.075, 0.055, 0.038];
       const betaThresholds = [0, 0.15, 0.115, 0.090, 0.070, 0.052];
       const tcsGains = [0, 4.8, 6.2, 8.0, 10.5, 13.5];
-      const tcsMaxCuts = [0, 0.72, 0.80, 0.86, 0.90, 0.92];
+      const isExtremeTorque = (this.setup.maxTorque || 0) > 5000;
+      const tcsMaxCuts = isExtremeTorque
+        ? [0, 0.94, 0.975, 0.988, 0.994, 0.998]
+        : [0, 0.72, 0.80, 0.86, 0.90, 0.92];
 
       const excessSlip = Math.max(0, maxDrivenSlip - slipThresholds[tcsLevel]);
       const excessCornerSlip =
@@ -364,8 +367,9 @@ export class VehiclePhysics {
 
     // 4c. Fuel consumption proportional to power output & throttle demand (capped gently at extreme multi-thousand PS builds)
     if (hasFuel) {
+      const effectiveFuelPS = Math.min(3500, Math.max(0, engOut.powerPS));
       const rawBurn =
-        (0.0006 + Math.pow(Math.max(0, engOut.powerPS), 0.90) * 0.00032) *
+        (0.0006 + Math.pow(effectiveFuelPS, 0.90) * 0.00032) *
         (0.22 + 0.78 * engineThrottle);
       const burnRateLps = Math.min(0.38, rawBurn);
       this.fuelRateLps = burnRateLps;
@@ -523,10 +527,12 @@ export class VehiclePhysics {
 
       const prevOmega = this.wheelOmega[key];
       // Semi-implicit wheel angular integration prevents explicit Euler oscillation under extreme high-speed downforce
-      const effectiveWheelInertia = this.wheelInertia + dt * lonTorqueStiffness;
+      // Include reflected rotating inertia for massive ultra-low-RPM marine-class flywheels on driven wheels
+      const reflectedDriveInertia = isDrivenWheel && this.engine.idleRpm < 500 ? 24.0 : 0;
+      const effectiveWheelInertia = this.wheelInertia + reflectedDriveInertia + dt * lonTorqueStiffness;
       this.wheelOmega[key] += (netWheelTorque / effectiveWheelInertia) * dt;
-      // Prevent driver brake from oscillating wheel omega sign near standstill
-      if (driverBrakeNm > 50 && prevOmega * this.wheelOmega[key] < 0) {
+      // Prevent brakes or engine braking from oscillating wheel omega sign near standstill
+      if (totalOpposingNm > 20 && prevOmega * this.wheelOmega[key] < 0) {
         this.wheelOmega[key] = 0;
       }
       // Sanity clamp to prevent numeric overflow without imposing an artificial top-speed wall (supports 1500-4000+ km/h)
@@ -743,8 +749,15 @@ export class VehiclePhysics {
       topGearRatio = Math.max(0.2, Math.min(...activeRatios));
     }
     const finalDrive = Math.max(0.5, this.setup.finalDrive || 3.8);
+    const ratioScale = engineSpec.gearRatioScale ?? 1.0;
     const theoreticalTopKmh =
-      ((this.setup.revLimit / (topGearRatio * finalDrive)) * 2 * Math.PI * this.wheelRadius * 60) / 1000;
+      ((this.setup.revLimit / (topGearRatio * finalDrive * ratioScale)) * 2 * Math.PI * this.wheelRadius * 60) / 1000;
+
+    const maxRevCeiling = Math.max(engineSpec.maxRevLimit, this.setup.revLimit);
+    const maxRpmScale =
+      maxRevCeiling <= 500
+        ? Math.ceil((maxRevCeiling + 10) / 20) * 20
+        : Math.ceil((maxRevCeiling + 1000) / 1000) * 1000;
 
     const sonicBoomTriggered = this._pendingSonicBoom;
     this._pendingSonicBoom = false;
@@ -757,8 +770,9 @@ export class VehiclePhysics {
       sonicBoomTriggered,
       theoreticalTopKmh,
       rpm: this.engine.rpm,
+      idleRpm: engineSpec.idleRpm ?? 1000,
       revLimit: this.setup.revLimit,
-      maxRpmScale: Math.ceil((Math.max(engineSpec.maxRevLimit, this.setup.revLimit) + 1000) / 1000) * 1000,
+      maxRpmScale,
       gear: this.engine.gear,
       transmissionType: this.setup.transmissionType || 'SCT',
       shiftMode: (this.setup.transmissionType === 'CVT') ? 'AT' : this.setup.shiftMode,

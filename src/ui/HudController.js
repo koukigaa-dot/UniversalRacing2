@@ -502,7 +502,7 @@ export class HudController {
     ctx.stroke();
 
     // Active RPM progress arc (needle-less glowing sweep)
-    if (rpmClamped > 50) {
+    if (rpmClamped > maxScale * 0.005) {
       const inRed = rpmClamped >= revLimit * 0.9;
       ctx.lineWidth = 7;
       ctx.strokeStyle = inRed ? '#ff253b' : '#ffffff';
@@ -514,39 +514,73 @@ export class HudController {
       ctx.shadowBlur = 0;
     }
 
-    // RPM ticks & numbers (x1000)
-    const maxK = Math.round(maxScale / 1000);
-    const stepK = maxK > 12 ? 2 : 1;
+    // RPM ticks & numbers (direct RPM for ultra-low-RPM engines <= 500, x1000 otherwise)
+    const isLowRpmScale = maxScale <= 500;
     ctx.lineCap = 'butt';
     ctx.font = '700 10.5px Rajdhani, Inter, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
-    for (let k = 0; k <= maxK; k += 0.5) {
-      const t = (k * 1000) / maxScale;
-      if (t > 1.001) break;
-      const a = startAng + t * totalSweep;
-      const cosA = Math.cos(a);
-      const sinA = Math.sin(a);
-      const isMajor = Math.abs(k - Math.round(k)) < 0.01;
-      const isRed = k * 1000 >= revLimit * 0.9;
+    if (isLowRpmScale) {
+      const majorStep = maxScale <= 120 ? 20 : maxScale <= 240 ? 20 : 50;
+      const minorStep = majorStep / 2;
+      for (let v = 0; v <= maxScale + 0.01; v += minorStep) {
+        const t = v / maxScale;
+        if (t > 1.001) break;
+        const a = startAng + t * totalSweep;
+        const cosA = Math.cos(a);
+        const sinA = Math.sin(a);
+        const isMajor = Math.abs(v % majorStep) < 0.01 || Math.abs((v % majorStep) - majorStep) < 0.01;
+        const isRed = v >= revLimit * 0.9;
 
-      ctx.strokeStyle = isRed
-        ? '#ff4558'
-        : isMajor
-          ? 'rgba(255, 255, 255, 0.92)'
-          : 'rgba(255, 255, 255, 0.38)';
-      ctx.lineWidth = isMajor ? 2 : 1;
-      ctx.beginPath();
-      ctx.moveTo(cx + cosA * (R - (isMajor ? 11 : 7)), cy + sinA * (R - (isMajor ? 11 : 7)));
-      ctx.lineTo(cx + cosA * (R - 2), cy + sinA * (R - 2));
-      ctx.stroke();
+        ctx.strokeStyle = isRed
+          ? '#ff4558'
+          : isMajor
+            ? 'rgba(255, 255, 255, 0.92)'
+            : 'rgba(255, 255, 255, 0.38)';
+        ctx.lineWidth = isMajor ? 2 : 1;
+        ctx.beginPath();
+        ctx.moveTo(cx + cosA * (R - (isMajor ? 11 : 7)), cy + sinA * (R - (isMajor ? 11 : 7)));
+        ctx.lineTo(cx + cosA * (R - 2), cy + sinA * (R - 2));
+        ctx.stroke();
 
-      if (isMajor && Math.round(k) % stepK === 0) {
-        const lx = cx + cosA * (R - 22);
-        const ly = cy + sinA * (R - 22);
-        ctx.fillStyle = isRed ? '#ff5868' : 'rgba(240, 248, 255, 0.92)';
-        ctx.fillText(String(Math.round(k)), lx, ly);
+        if (isMajor) {
+          const lx = cx + cosA * (R - 22);
+          const ly = cy + sinA * (R - 22);
+          ctx.fillStyle = isRed ? '#ff5868' : 'rgba(240, 248, 255, 0.92)';
+          ctx.fillText(String(Math.round(v)), lx, ly);
+        }
+      }
+    } else {
+      const maxK = Math.round(maxScale / 1000);
+      const stepK = maxK > 12 ? 2 : 1;
+
+      for (let k = 0; k <= maxK; k += 0.5) {
+        const t = (k * 1000) / maxScale;
+        if (t > 1.001) break;
+        const a = startAng + t * totalSweep;
+        const cosA = Math.cos(a);
+        const sinA = Math.sin(a);
+        const isMajor = Math.abs(k - Math.round(k)) < 0.01;
+        const isRed = k * 1000 >= revLimit * 0.9;
+
+        ctx.strokeStyle = isRed
+          ? '#ff4558'
+          : isMajor
+            ? 'rgba(255, 255, 255, 0.92)'
+            : 'rgba(255, 255, 255, 0.38)';
+        ctx.lineWidth = isMajor ? 2 : 1;
+        ctx.beginPath();
+        ctx.moveTo(cx + cosA * (R - (isMajor ? 11 : 7)), cy + sinA * (R - (isMajor ? 11 : 7)));
+        ctx.lineTo(cx + cosA * (R - 2), cy + sinA * (R - 2));
+        ctx.stroke();
+
+        if (isMajor && Math.round(k) % stepK === 0) {
+          const lx = cx + cosA * (R - 22);
+          const ly = cy + sinA * (R - 22);
+          ctx.fillStyle = isRed ? '#ff5868' : 'rgba(240, 248, 255, 0.92)';
+          ctx.fillText(String(Math.round(k)), lx, ly);
+        }
       }
     }
 
@@ -649,7 +683,7 @@ export class HudController {
     // Outer dial label at bottom opening
     ctx.fillStyle = 'rgba(215, 232, 252, 0.82)';
     ctx.font = '700 9px Rajdhani, Inter, sans-serif';
-    ctx.fillText('RPM x1000', cx, cy + 62);
+    ctx.fillText(isLowRpmScale ? 'RPM' : 'RPM x1000', cx, cy + 62);
   }
 
   /**

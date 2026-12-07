@@ -411,8 +411,8 @@ export class GarageModal {
 
         <div class="garage-sum-group">
           <div class="garage-sum-title">エンジン</div>
-          ${kvRow('馬力', `${Math.round(dyno.peakPowerPS)}ps@${dyno.peakPowerRpm}rpm`)}
-          ${kvRow('トルク', `${dyno.peakTorqueKgfm.toFixed(1)}kgf･m@${dyno.peakTorqueRpm}rpm`)}
+          ${kvRow('馬力', `${Math.round(dyno.peakPowerPS).toLocaleString()}ps@${dyno.peakPowerRpm.toLocaleString()}rpm`)}
+          ${kvRow('トルク', `${dyno.peakTorqueKgfm >= 1000 ? Math.round(dyno.peakTorqueKgfm).toLocaleString() : dyno.peakTorqueKgfm.toFixed(1)}kgf･m@${dyno.peakTorqueRpm.toLocaleString()}rpm`)}
           <div class="garage-sum-slash">${engine.name} (${(engine.totalDispCC / 1000).toFixed(2)}L) / ${asp}${countSuffix}</div>
         </div>
 
@@ -506,7 +506,7 @@ export class GarageModal {
           { id: 'dispPerCyl', label: '1気筒当たり排気量', valueHtml: `${engine.dispPerCyl} cc (${(engine.totalDispCC / 1000).toFixed(2)} L)` },
           { id: 'aspiration', label: '吸気形式・過給器', valueHtml: aspValueText },
           { id: 'revLimit', label: 'レブリミット', valueHtml: `${Math.min(setup.revLimit, engine.maxRevLimit).toLocaleString()} rpm` },
-          { id: 'maxTorque', label: 'ベース最大トルク (NA基準)', valueHtml: `${setup.maxTorque} kgf･m` },
+          { id: 'maxTorque', label: 'ベース最大トルク (NA基準)', valueHtml: `${Math.round(setup.maxTorque).toLocaleString()} kgf･m` },
         ],
       },
       {
@@ -687,10 +687,11 @@ export class GarageModal {
           </div>`;
 
       case 'gearRatios': {
+        const ratioScale = engine.gearRatioScale ?? 1.0;
         if (isCvt) {
           const txSpec = getTransmissionById('CVT');
           const cvtTopKmh = Math.round(
-            ((setup.revLimit / ((txSpec.minRatio || 0.58) * setup.finalDrive)) * 2 * Math.PI * vSpec.wheelRadius * 60) / 1000
+            ((setup.revLimit / ((txSpec.minRatio || 0.58) * setup.finalDrive * ratioScale)) * 2 * Math.PI * vSpec.wheelRadius * 60) / 1000
           );
           return `
             <div class="garage-dropdown-subhead">
@@ -712,7 +713,7 @@ export class GarageModal {
             .slice(0, setup.gearCount)
             .map((ratio, i) => {
               const kmh = Math.round(
-                ((setup.revLimit / (ratio * setup.finalDrive)) * 2 * Math.PI * vSpec.wheelRadius * 60) / 1000
+                ((setup.revLimit / (ratio * setup.finalDrive * ratioScale)) * 2 * Math.PI * vSpec.wheelRadius * 60) / 1000
               );
               return `
               <div class="slider-row">
@@ -768,17 +769,20 @@ export class GarageModal {
             ).join('')}
           </div>`;
 
-      case 'dispPerCyl':
+      case 'dispPerCyl': {
+        const minDisp = engine.minDispPerCyl ?? DISP_PER_CYL_MIN;
+        const maxDisp = engine.maxDispPerCyl ?? DISP_PER_CYL_MAX;
         return `
           <div class="garage-dropdown-subhead">
             <span>小排気量ほど高回転型 / 大排気量ほど大トルク型に変化</span>
-            <strong id="garage-disp-preview">総排気量 ${(engine.totalDispCC / 1000).toFixed(2)}L · 上限 ${engine.maxRevLimit.toLocaleString()}rpm / ${engine.maxTorqueLimit}kgf･m</strong>
+            <strong id="garage-disp-preview">総排気量 ${(engine.totalDispCC / 1000).toFixed(2)}L · 上限 ${engine.maxRevLimit.toLocaleString()}rpm / ${engine.maxTorqueLimit.toLocaleString()}kgf･m</strong>
           </div>
           <div class="slider-row">
             <span>1気筒当たり排気量 (${engine.cylinders}気筒)</span>
-            <input type="range" id="sl-disp-cyl" min="${DISP_PER_CYL_MIN}" max="${DISP_PER_CYL_MAX}" step="10" value="${engine.dispPerCyl}" />
-            <span class="slider-val" id="val-disp-cyl">${engine.dispPerCyl} cc</span>
+            <input type="range" id="sl-disp-cyl" min="${minDisp}" max="${maxDisp}" step="10" value="${engine.dispPerCyl}" />
+            <span class="slider-val" id="val-disp-cyl">${engine.dispPerCyl.toLocaleString()} cc</span>
           </div>`;
+      }
 
       case 'aspiration': {
         const asp = setup.aspiration || 'NA';
@@ -841,22 +845,25 @@ export class GarageModal {
       }
 
       case 'revLimit': {
-        const revVal = Math.min(setup.revLimit, engine.maxRevLimit);
+        const minRev = engine.minRevLimit ?? 5000;
+        const revStep = engine.revLimitStep ?? 100;
+        const revVal = Math.max(minRev, Math.min(setup.revLimit, engine.maxRevLimit));
         return `
           <div class="slider-row">
             <span>レブリミット</span>
-            <input type="range" id="sl-revlimit" min="5000" max="${engine.maxRevLimit}" step="100" value="${revVal}" />
+            <input type="range" id="sl-revlimit" min="${minRev}" max="${engine.maxRevLimit}" step="${revStep}" value="${revVal}" />
             <span class="slider-val" id="val-revlimit">${revVal.toLocaleString()} rpm</span>
           </div>`;
       }
 
       case 'maxTorque': {
+        const tqStep = engine.torqueStep ?? 1;
         const tqVal = Math.min(Math.max(setup.maxTorque, engine.minTorqueLimit), engine.maxTorqueLimit);
         return `
           <div class="slider-row">
             <span>ベース最大トルク</span>
-            <input type="range" id="sl-torque" min="${engine.minTorqueLimit}" max="${engine.maxTorqueLimit}" step="1" value="${tqVal}" />
-            <span class="slider-val" id="val-torque">${tqVal} kgf･m</span>
+            <input type="range" id="sl-torque" min="${engine.minTorqueLimit}" max="${engine.maxTorqueLimit}" step="${tqStep}" value="${tqVal}" />
+            <span class="slider-val" id="val-torque">${Math.round(tqVal).toLocaleString()} kgf･m</span>
           </div>`;
       }
 
@@ -1030,19 +1037,21 @@ export class GarageModal {
       const updateGearLabels = () => {
         const s = this.state.carSetup;
         const vs = getVehicleVisualSpec(s.categoryId);
+        const effEng = getEffectiveEngineSpec(s);
+        const ratioScale = effEng.gearRatioScale ?? 1.0;
         this._setItemValueText('gearRatios', `Final ${s.finalDrive.toFixed(2)}`);
         if (s.transmissionType === 'CVT') {
           const elCvt = document.getElementById('val-cvt-top');
           if (elCvt) {
             const minR = getTransmissionById('CVT').minRatio || 0.58;
-            const kmh = Math.round(((s.revLimit / (minR * s.finalDrive)) * 2 * Math.PI * vs.wheelRadius * 60) / 1000);
+            const kmh = Math.round(((s.revLimit / (minR * s.finalDrive * ratioScale)) * 2 * Math.PI * vs.wheelRadius * 60) / 1000);
             elCvt.textContent = `理論最高速: ${kmh} km/h`;
           }
           return;
         }
         for (let i = 0; i < s.gearCount; i++) {
           const ratio = s.gearRatios[i];
-          const kmh = Math.round(((s.revLimit / (ratio * s.finalDrive)) * 2 * Math.PI * vs.wheelRadius * 60) / 1000);
+          const kmh = Math.round(((s.revLimit / (ratio * s.finalDrive * ratioScale)) * 2 * Math.PI * vs.wheelRadius * 60) / 1000);
           const el = document.getElementById(`val-gear-${i}`);
           if (el) el.textContent = `${ratio.toFixed(2)} (${kmh})`;
         }
@@ -1053,11 +1062,13 @@ export class GarageModal {
         superBtn?.addEventListener('click', () => {
           const s = this.state.carSetup;
           const vs = getVehicleVisualSpec(s.categoryId);
+          const effEng = getEffectiveEngineSpec(s);
+          const ratioScale = effEng.gearRatioScale ?? 1.0;
           // Target ~1850 km/h top gear even on low-RPM engines using wide geometric progression
           const targetTopKmh = 1850;
           const desiredTopTotal = Math.max(
             0.16,
-            Math.min(0.65, (s.revLimit * 2 * Math.PI * vs.wheelRadius * 60) / (targetTopKmh * 1000))
+            Math.min(0.65, (s.revLimit * 2 * Math.PI * vs.wheelRadius * 60) / (targetTopKmh * 1000 * ratioScale))
           );
           const finalDrive = Math.round(Math.max(0.75, Math.min(2.20, desiredTopTotal / 0.24)) * 20) / 20;
           const topRatio = Math.max(0.18, Math.min(0.95, desiredTopTotal / finalDrive));
@@ -1138,9 +1149,11 @@ export class GarageModal {
             Math.max(nextSpec.minTorqueLimit, Math.min(nextSpec.maxTorqueLimit, nextSpec.maxTorqueLimit * tqRatio))
           );
           const revRatio = prevSpec.maxRevLimit > 0 ? cur.revLimit / prevSpec.maxRevLimit : 0.85;
+          const minRev = nextSpec.minRevLimit ?? 5000;
+          const revStep = nextSpec.revLimitStep ?? 100;
           const nextRev = Math.round(
-            Math.max(5000, Math.min(nextSpec.maxRevLimit, nextSpec.maxRevLimit * revRatio)) / 100
-          ) * 100;
+            Math.max(minRev, Math.min(nextSpec.maxRevLimit, nextSpec.maxRevLimit * revRatio)) / revStep
+          ) * revStep;
 
           this.state.updateCarSetup({
             dispPerCyl: nextDisp,
@@ -1151,14 +1164,14 @@ export class GarageModal {
           const eff = getEffectiveEngineSpec(s);
           const prevEl = document.getElementById('garage-disp-preview');
           if (prevEl) {
-            prevEl.textContent = `総排気量 ${(eff.totalDispCC / 1000).toFixed(2)}L · 上限 ${eff.maxRevLimit.toLocaleString()}rpm / ${eff.maxTorqueLimit}kgf･m`;
+            prevEl.textContent = `総排気量 ${(eff.totalDispCC / 1000).toFixed(2)}L · 上限 ${eff.maxRevLimit.toLocaleString()}rpm / ${eff.maxTorqueLimit.toLocaleString()}kgf･m`;
           }
-          this._setItemValueText('dispPerCyl', `${eff.dispPerCyl} cc (${(eff.totalDispCC / 1000).toFixed(2)} L)`);
+          this._setItemValueText('dispPerCyl', `${eff.dispPerCyl.toLocaleString()} cc (${(eff.totalDispCC / 1000).toFixed(2)} L)`);
           this._setItemValueText('revLimit', `${s.revLimit.toLocaleString()} rpm`);
-          this._setItemValueText('maxTorque', `${s.maxTorque} kgf･m`);
+          this._setItemValueText('maxTorque', `${Math.round(s.maxTorque).toLocaleString()} kgf･m`);
           this._updateOverview();
         },
-        (v) => `${Math.round(Number(v))} cc`
+        (v) => `${Math.round(Number(v)).toLocaleString()} cc`
       );
     } else if (id === 'aspiration') {
       this.bodyEl.querySelectorAll('[data-aspiration]').forEach((btn) => {
@@ -1229,10 +1242,10 @@ export class GarageModal {
         (v) => {
           const val = Number(v);
           this.state.updateCarSetup({ maxTorque: val });
-          this._setItemValueText('maxTorque', `${val} kgf･m`);
+          this._setItemValueText('maxTorque', `${Math.round(val).toLocaleString()} kgf･m`);
           this._updateOverview();
         },
-        (v) => `${v} kgf･m`
+        (v) => `${Math.round(Number(v)).toLocaleString()} kgf･m`
       );
     } else if (id === 'brakePower') {
       const cat = getCategoryById(setup.categoryId);
@@ -1328,7 +1341,7 @@ export class GarageModal {
 
     const minRpm = dyno.minRpm;
     const maxRpm = dyno.maxRpm;
-    const rpmSpan = Math.max(1000, maxRpm - minRpm);
+    const rpmSpan = Math.max(20, maxRpm - minRpm);
 
     const niceCeil = (val) => {
       if (val <= 10) return 10;
@@ -1362,14 +1375,15 @@ export class GarageModal {
 
       const psVal = Math.round(maxPsAxis * (1 - i / 4));
       const tqVal = maxTqAxis * (1 - i / 4);
+      const fmtAxis = (v) => (v >= 10000 ? `${Math.round(v / 1000)}k` : `${Math.round(v)}`);
       ctx.fillStyle = '#38bdf8';
       ctx.textAlign = 'right';
       ctx.textBaseline = 'middle';
-      ctx.fillText(`${psVal}`, padL - 4, y);
+      ctx.fillText(fmtAxis(psVal), padL - 4, y);
 
       ctx.fillStyle = '#fbbf24';
       ctx.textAlign = 'left';
-      ctx.fillText(tqVal >= 100 ? `${Math.round(tqVal)}` : tqVal.toFixed(0), padL + plotW + 4, y);
+      ctx.fillText(tqVal >= 10000 ? `${Math.round(tqVal / 1000)}k` : tqVal >= 100 ? `${Math.round(tqVal)}` : tqVal.toFixed(0), padL + plotW + 4, y);
     }
 
     // Axis titles
@@ -1384,7 +1398,10 @@ export class GarageModal {
     ctx.fillText('kgf･m', W - 4, 3);
 
     // Vertical RPM grid ticks
-    const rpmStep = rpmSpan > 8000 ? 2000 : 1000;
+    const isLowRpmChart = maxRpm <= 800;
+    const rpmStep = isLowRpmChart
+      ? (rpmSpan <= 60 ? 10 : rpmSpan <= 160 ? 20 : 50)
+      : (rpmSpan > 8000 ? 2000 : 1000);
     const firstTick = Math.ceil(minRpm / rpmStep) * rpmStep;
     ctx.font = '600 9.5px Rajdhani, Inter, sans-serif';
     ctx.textAlign = 'center';
@@ -1398,7 +1415,7 @@ export class GarageModal {
       ctx.stroke();
 
       ctx.fillStyle = 'rgba(210, 224, 245, 0.72)';
-      ctx.fillText(`${(r / 1000).toFixed(0)}k`, x, padT + plotH + 4);
+      ctx.fillText(isLowRpmChart ? `${r}` : `${(r / 1000).toFixed(0)}k`, x, padT + plotH + 4);
     }
 
     // Redline marker on right border

@@ -1,5 +1,5 @@
 // Canonical specifications for Universal Racing 2
-// 10 vehicle categories, 24 circuits (27 layouts), 10 tire compounds, 14 engine types
+// 10 vehicle categories, 24 circuits (27 layouts), 10 tire compounds, 15 engine types
 
 export const VEHICLE_CATEGORIES = [
   {
@@ -299,13 +299,35 @@ export const SUPERCHARGER_SPEC = {
   spoolDownRate: 24.0,
 };
 
-// 14 Engine Architectures:
+// 15 Engine Architectures:
 // Strictly ordered so larger per-cylinder displacement => lower maxRevLimit & lower-RPM torque peak!
-// 500cc (Inline/Flat: 12,000–14,000 rpm) > 654cc (Rotary: 11,000–11,500 rpm) > 750cc (V: 9,000–9,800 rpm) > 900cc (W: 7,000–7,200 rpm)
+// 500cc (Inline/Flat: 12,000–14,000 rpm) > 654cc (Rotary: 11,000–11,500 rpm) > 750cc (V: 9,000–9,800 rpm) > 900cc (W: 7,000–7,200 rpm) > 1,786cc (I14 Ultra-Low-RPM Monster: 150 rpm)
 export const ENGINE_TYPES = [
   { id: 'I3', name: '直列3気筒', family: 'inline', cylinders: 3, maxRevLimit: 12000, defaultRevLimit: 9200, naPeakTorqueFrac: 0.76, torqueFactor: 1.0 },
   { id: 'I4', name: '直列4気筒', family: 'inline', cylinders: 4, maxRevLimit: 13000, defaultRevLimit: 9800, naPeakTorqueFrac: 0.77, torqueFactor: 1.0 },
   { id: 'I6', name: '直列6気筒', family: 'inline', cylinders: 6, maxRevLimit: 14000, defaultRevLimit: 10500, naPeakTorqueFrac: 0.78, torqueFactor: 1.0 },
+  {
+    id: 'I14',
+    name: '直列14気筒 (25L・超低回転)',
+    family: 'inline',
+    cylinders: 14,
+    dispPerCyl: 1786,
+    totalDispCC: 25000,
+    minDispPerCyl: 1000,
+    maxDispPerCyl: 2500,
+    idleRpm: 20,
+    minRevLimit: 80,
+    defaultRevLimit: 110,
+    maxRevLimit: 150,
+    revLimitStep: 5,
+    naPeakTorqueFrac: 0.875,
+    torqueFactor: 1.0,
+    minTorqueLimit: 100000,
+    defaultTorque: 793770, // Produces exact 110,000 PS @ 100 rpm on NA dyno curve
+    maxTorqueLimit: 1200000,
+    torqueStep: 5000,
+    gearRatioScale: 0.012, // Built-in ~83:1 step-up coupling so 100 rpm drives road/track speeds cleanly
+  },
 
   { id: 'F4', name: '水平対向4気筒', family: 'flat', cylinders: 4, maxRevLimit: 13000, defaultRevLimit: 9600, naPeakTorqueFrac: 0.76, torqueFactor: 1.0 },
   { id: 'F6', name: '水平対向6気筒', family: 'flat', cylinders: 6, maxRevLimit: 14000, defaultRevLimit: 10500, naPeakTorqueFrac: 0.78, torqueFactor: 1.0 },
@@ -322,13 +344,20 @@ export const ENGINE_TYPES = [
   { id: 'W16', name: 'W型16気筒', family: 'w', cylinders: 16, maxRevLimit: 7200, defaultRevLimit: 6200, naPeakTorqueFrac: 0.46, torqueFactor: 1.0 },
   { id: 'W24', name: 'W型24気筒', family: 'w', cylinders: 24, maxRevLimit: 7000, defaultRevLimit: 6000, naPeakTorqueFrac: 0.44, torqueFactor: 1.0 },
 ].map((eng) => {
-  const dispPerCyl = ENGINE_FAMILY_DISPLACEMENT_CC[eng.family];
-  const totalDispCC = Math.round(dispPerCyl * eng.cylinders);
+  const dispPerCyl = eng.dispPerCyl ?? ENGINE_FAMILY_DISPLACEMENT_CC[eng.family];
+  const totalDispCC = eng.totalDispCC ?? Math.round(dispPerCyl * eng.cylinders);
   // Torque ceiling (kgf·m) scales cleanly with family per-cylinder displacement & cylinder count
-  const maxTorqueLimit = Math.round((totalDispCC / 1000) * 16.5 * eng.torqueFactor);
-  const minTorqueLimit = Math.max(8, Math.round(maxTorqueLimit * 0.25));
-  const defaultTorque = Math.round(maxTorqueLimit * 0.68);
+  const maxTorqueLimit = eng.maxTorqueLimit ?? Math.round((totalDispCC / 1000) * 16.5 * eng.torqueFactor);
+  const minTorqueLimit = eng.minTorqueLimit ?? Math.max(8, Math.round(maxTorqueLimit * 0.25));
+  const defaultTorque = eng.defaultTorque ?? Math.round(maxTorqueLimit * 0.68);
   return {
+    idleRpm: 1000,
+    minRevLimit: 5000,
+    revLimitStep: 100,
+    torqueStep: 1,
+    minDispPerCyl: DISP_PER_CYL_MIN,
+    maxDispPerCyl: DISP_PER_CYL_MAX,
+    gearRatioScale: 1.0,
     ...eng,
     dispPerCyl,
     totalDispCC,
@@ -684,35 +713,65 @@ export function getEngineById(engineId) {
 export function getEffectiveEngineSpec(setupOrEngineId, dispPerCylOverride = null) {
   const isObj = setupOrEngineId && typeof setupOrEngineId === 'object';
   const base = getEngineById(isObj ? setupOrEngineId.engineTypeId : setupOrEngineId);
+  const minDisp = base.minDispPerCyl ?? DISP_PER_CYL_MIN;
+  const maxDisp = base.maxDispPerCyl ?? DISP_PER_CYL_MAX;
   const rawDisp = dispPerCylOverride !== null ? dispPerCylOverride : (isObj ? setupOrEngineId.dispPerCyl : base.dispPerCyl);
   const dispPerCyl = Math.round(
-    Math.max(DISP_PER_CYL_MIN, Math.min(DISP_PER_CYL_MAX, Number.isFinite(Number(rawDisp)) ? Number(rawDisp) : base.dispPerCyl))
+    Math.max(minDisp, Math.min(maxDisp, Number.isFinite(Number(rawDisp)) ? Number(rawDisp) : base.dispPerCyl))
   );
-  const totalDispCC = Math.round(dispPerCyl * base.cylinders);
+  const isDefaultDisp = dispPerCyl === base.dispPerCyl;
+  const totalDispCC = isDefaultDisp ? base.totalDispCC : Math.round(dispPerCyl * base.cylinders);
+  const isLowRpmEngine = (base.maxRevLimit || 9000) <= 500;
+  const revStep = base.revLimitStep ?? 100;
+  const minRevLimit = base.minRevLimit ?? 5000;
 
   // Preserve exact legacy values when dispPerCyl === base.dispPerCyl
-  const isDefaultDisp = dispPerCyl === base.dispPerCyl;
   const revScale = Math.pow(base.dispPerCyl / dispPerCyl, 0.38);
-  const maxRevLimit = isDefaultDisp
-    ? base.maxRevLimit
-    : Math.max(5500, Math.min(20000, Math.round((base.maxRevLimit * revScale) / 100) * 100));
-  const defaultRevLimit = isDefaultDisp
-    ? base.defaultRevLimit
-    : Math.max(5000, Math.min(maxRevLimit, Math.round((base.defaultRevLimit * revScale) / 100) * 100));
+  let maxRevLimit;
+  let defaultRevLimit;
+  let maxTorqueLimit;
+  let minTorqueLimit;
+  let defaultTorque;
+  let naPeakTorqueFrac;
 
-  const maxTorqueLimit = isDefaultDisp
-    ? base.maxTorqueLimit
-    : Math.max(12, Math.round((totalDispCC / 1000) * 16.5 * base.torqueFactor));
-  const minTorqueLimit = Math.max(6, Math.round(maxTorqueLimit * 0.25));
-  const defaultTorque = Math.round(maxTorqueLimit * 0.68);
-
-  const dispDelta = (dispPerCyl - base.dispPerCyl) / 400;
-  const naPeakTorqueFrac = Math.max(0.35, Math.min(0.86, base.naPeakTorqueFrac - dispDelta * 0.18));
+  if (isDefaultDisp) {
+    maxRevLimit = base.maxRevLimit;
+    defaultRevLimit = base.defaultRevLimit;
+    maxTorqueLimit = base.maxTorqueLimit;
+    minTorqueLimit = base.minTorqueLimit;
+    defaultTorque = base.defaultTorque;
+    naPeakTorqueFrac = base.naPeakTorqueFrac;
+  } else if (isLowRpmEngine) {
+    maxRevLimit = Math.max(
+      minRevLimit + revStep,
+      Math.min(Math.round(base.maxRevLimit * 1.5), Math.round((base.maxRevLimit * revScale) / revStep) * revStep)
+    );
+    defaultRevLimit = Math.max(
+      minRevLimit,
+      Math.min(maxRevLimit, Math.round((base.defaultRevLimit * revScale) / revStep) * revStep)
+    );
+    const dispRatio = totalDispCC / Math.max(1, base.totalDispCC);
+    const tqStep = base.torqueStep ?? 1000;
+    maxTorqueLimit = Math.max(tqStep * 2, Math.round((base.maxTorqueLimit * dispRatio) / tqStep) * tqStep);
+    minTorqueLimit = Math.max(tqStep, Math.round((base.minTorqueLimit * dispRatio) / tqStep) * tqStep);
+    defaultTorque = Math.max(minTorqueLimit, Math.min(maxTorqueLimit, Math.round(base.defaultTorque * dispRatio)));
+    const dispDelta = (dispPerCyl - base.dispPerCyl) / 1200;
+    naPeakTorqueFrac = Math.max(0.55, Math.min(0.92, base.naPeakTorqueFrac - dispDelta * 0.12));
+  } else {
+    maxRevLimit = Math.max(5500, Math.min(20000, Math.round((base.maxRevLimit * revScale) / 100) * 100));
+    defaultRevLimit = Math.max(5000, Math.min(maxRevLimit, Math.round((base.defaultRevLimit * revScale) / 100) * 100));
+    maxTorqueLimit = Math.max(12, Math.round((totalDispCC / 1000) * 16.5 * base.torqueFactor));
+    minTorqueLimit = Math.max(6, Math.round(maxTorqueLimit * 0.25));
+    defaultTorque = Math.round(maxTorqueLimit * 0.68);
+    const dispDelta = (dispPerCyl - base.dispPerCyl) / 400;
+    naPeakTorqueFrac = Math.max(0.35, Math.min(0.86, base.naPeakTorqueFrac - dispDelta * 0.18));
+  }
 
   return {
     ...base,
     dispPerCyl,
     totalDispCC,
+    minRevLimit,
     maxRevLimit,
     defaultRevLimit,
     minTorqueLimit,
@@ -794,9 +853,12 @@ export function computeTargetBoostBar(setup, rpm) {
   const asp = setup.aspiration || 'NA';
   if (asp === 'NA') return 0;
 
-  const revLimit = Math.max(4000, setup.revLimit || 8000);
-  const idleRpm = 1000;
-  const f = Math.max(0, Math.min(1.05, (rpm - idleRpm) / Math.max(1000, revLimit - idleRpm)));
+  const eng = getEffectiveEngineSpec(setup);
+  const idleRpm = eng.idleRpm ?? 1000;
+  const minRev = eng.minRevLimit ?? 4000;
+  const revLimit = Math.max(minRev, setup.revLimit || eng.defaultRevLimit || 8000);
+  const revSpan = Math.max(20, revLimit - idleRpm);
+  const f = Math.max(0, Math.min(1.05, (rpm - idleRpm) / revSpan));
   const maxBar = getMaxBoostBar(asp, setup.turboType);
   const setBar = Math.max(0, Math.min(maxBar, Number(setup.boostBar ?? getDefaultBoostBar(asp, setup.turboType))));
   const count = getChargerCount(setup);
@@ -827,9 +889,11 @@ export function computeTargetBoostBar(setup, rpm) {
  */
 export function computeEngineOutputAtRpm(setup, rpm, actualBoostBar = null) {
   const eng = getEffectiveEngineSpec(setup);
-  const revLimit = Math.max(4000, setup.revLimit || eng.defaultRevLimit);
-  const idleRpm = 1000;
-  const f = Math.max(0, Math.min(1.06, (rpm - idleRpm) / Math.max(1000, revLimit - idleRpm)));
+  const idleRpm = eng.idleRpm ?? 1000;
+  const minRev = eng.minRevLimit ?? 4000;
+  const revLimit = Math.max(minRev, setup.revLimit || eng.defaultRevLimit);
+  const revSpan = Math.max(20, revLimit - idleRpm);
+  const f = Math.max(0, Math.min(1.06, (rpm - idleRpm) / revSpan));
   const asp = setup.aspiration || 'NA';
   const count = getChargerCount(setup);
   // Multi-charger efficiency gain: improved volumetric flow & charge density across 1..4 chargers
@@ -853,12 +917,13 @@ export function computeEngineOutputAtRpm(setup, rpm, actualBoostBar = null) {
 }
 
 /**
- * Computes full steady-state WOT dyno sweep [1000 rpm .. revLimit] + exact peak torque & peak horsepower.
+ * Computes full steady-state WOT dyno sweep [idleRpm .. revLimit] + exact peak torque & peak horsepower.
  */
-export function computeEngineDynoCurve(setup, steps = 88) {
+export function computeEngineDynoCurve(setup, steps = 90) {
   const eng = getEffectiveEngineSpec(setup);
-  const minRpm = 1000;
-  const maxRpm = Math.max(4000, Math.round(setup.revLimit || eng.defaultRevLimit));
+  const minRpm = eng.idleRpm ?? 1000;
+  const minRev = eng.minRevLimit ?? 4000;
+  const maxRpm = Math.max(minRev, Math.round(setup.revLimit || eng.defaultRevLimit));
   const points = [];
   let peakTorqueKgfm = 0;
   let peakTorqueRpm = minRpm;
@@ -883,14 +948,15 @@ export function computeEngineDynoCurve(setup, steps = 88) {
     }
   }
 
+  const rpmRound = maxRpm <= 500 ? 1 : 10;
   return {
     minRpm,
     maxRpm,
     points,
     peakTorqueKgfm,
-    peakTorqueRpm: Math.round(peakTorqueRpm / 10) * 10,
+    peakTorqueRpm: Math.round(peakTorqueRpm / rpmRound) * rpmRound,
     peakPowerPS,
-    peakPowerRpm: Math.round(peakPowerRpm / 10) * 10,
+    peakPowerRpm: Math.round(peakPowerRpm / rpmRound) * rpmRound,
     peakBoostBar,
   };
 }
@@ -1128,7 +1194,7 @@ export function createDefaultCarSetup(categoryId = 'sports') {
   const transmissionType = preset.transmissionType || 'SCT';
   const shiftMode = transmissionType === 'CVT' ? 'AT' : (preset.shiftMode || 'MT');
   const revLimit = preset.revLimit
-    ? Math.min(engine.maxRevLimit, Math.max(5000, preset.revLimit))
+    ? Math.min(engine.maxRevLimit, Math.max(engine.minRevLimit ?? 5000, preset.revLimit))
     : engine.defaultRevLimit;
   const maxTorque = preset.maxTorque
     ? Math.min(engine.maxTorqueLimit, Math.max(engine.minTorqueLimit, preset.maxTorque))
@@ -1193,7 +1259,9 @@ export function sanitizeCarSetup(categoryId, rawSetup = null) {
 
   const merged = { ...defaults, ...rawSetup, categoryId: cat.id };
   const baseEngine = getEngineById(merged.engineTypeId);
-  const dispPerCyl = Math.round(clampNum(merged.dispPerCyl, DISP_PER_CYL_MIN, DISP_PER_CYL_MAX, baseEngine.dispPerCyl));
+  const minDisp = baseEngine.minDispPerCyl ?? DISP_PER_CYL_MIN;
+  const maxDisp = baseEngine.maxDispPerCyl ?? DISP_PER_CYL_MAX;
+  const dispPerCyl = Math.round(clampNum(merged.dispPerCyl, minDisp, maxDisp, baseEngine.dispPerCyl));
   const engine = getEffectiveEngineSpec(baseEngine.id, dispPerCyl);
   const tire = getTireById(merged.tireId);
   const wheel = WHEEL_DESIGNS.find((w) => w.id === merged.wheelId) || WHEEL_DESIGNS[0];
@@ -1242,7 +1310,7 @@ export function sanitizeCarSetup(categoryId, rawSetup = null) {
     turboType,
     chargerCount,
     boostBar,
-    revLimit: clampNum(merged.revLimit, 5000, engine.maxRevLimit, engine.defaultRevLimit),
+    revLimit: clampNum(merged.revLimit, engine.minRevLimit ?? 5000, engine.maxRevLimit, engine.defaultRevLimit),
     maxTorque: clampNum(merged.maxTorque, engine.minTorqueLimit, engine.maxTorqueLimit, engine.defaultTorque),
 
     frontFreqHz: clampNum(merged.frontFreqHz, 1.2, 5.5, defaults.frontFreqHz),
