@@ -31,6 +31,8 @@ export class TrackCollider {
       this.lapCount = 1;
       this.bestLapTime = null;
       this.lastCompletedLap = null;
+      this.sessionLaps = [];
+      this.sessionFastestLap = null;
     }
     this.currentLapTime = 0;
     this.pitServiceCooldown = 0;
@@ -321,6 +323,8 @@ export class TrackCollider {
         lapCount: this.lapCount,
         currentLapTime: 0,
         bestLap: this.bestLapTime,
+        sessionLaps: this.sessionLaps,
+        sessionFastestLap: this.sessionFastestLap,
       };
     }
 
@@ -336,6 +340,11 @@ export class TrackCollider {
       if (this.bestLapTime === null || completedTime < this.bestLapTime) {
         this.bestLapTime = completedTime;
       }
+      const completedLapNum = this.lapCount;
+      this.sessionLaps.push({ lap: completedLapNum, time: completedTime });
+      if (this.sessionFastestLap === null || completedTime < this.sessionFastestLap.time) {
+        this.sessionFastestLap = { lap: completedLapNum, time: completedTime };
+      }
       this.lapCount += 1;
       this.currentLapTime = 0;
       this.passedSectors.clear();
@@ -349,6 +358,8 @@ export class TrackCollider {
       lapCount: this.lapCount,
       currentLapTime: this.currentLapTime,
       bestLap: this.bestLapTime,
+      sessionLaps: this.sessionLaps,
+      sessionFastestLap: this.sessionFastestLap,
     };
   }
 }

@@ -181,202 +181,134 @@
     </div>
   </section>
 
-  <!-- Driving HUD (Gran Turismo Style) -->
+  <!-- Driving HUD (Transparent Motorsport Cockpit Style) -->
   <section id="hud-driving" class="hud-overlay hidden">
-    <!-- Top Bar -->
+    <!-- Top Bar: Left = Circuit Condition, Center = Current Time, Right = Full Circuit Map -->
     <div class="gt-hud-top">
       <div class="gt-top-left">
-        <div class="gt-track-badge">
-          <span id="hud-circuit-name" class="gt-track-name">SUZUKA CIRCUIT</span>
-          <span id="hud-weather-badge" class="gt-weather-pill">☀ SUNNY · DRY μ1.00</span>
-        </div>
-        <div class="gt-machine-badge">
-          <span id="hud-car-summary">SPORTS CAR · V8 · FR · RS</span>
+        <div class="gt-condition-strip">
+          <span id="hud-weather-badge" class="gt-cond-weather">☀ 晴天 (DRY)</span>
+          <div class="gt-cond-metrics">
+            <span id="hud-air-temp" class="gt-cond-item">AIR 24°C</span>
+            <span class="gt-cond-sep">|</span>
+            <span id="hud-track-temp" class="gt-cond-item">TRK 35°C</span>
+            <span class="gt-cond-sep">|</span>
+            <span id="hud-track-mu" class="gt-cond-item">μ 1.00</span>
+          </div>
         </div>
       </div>
 
       <div class="gt-top-center">
         <div class="gt-timer-panel">
-          <div class="gt-timer-main">
-            <span class="gt-timer-label">TIME</span>
-            <span id="hud-lap-time" class="gt-timer-value">00:00.000</span>
-          </div>
-          <div class="gt-timer-sub-row">
-            <span>LAP <strong id="hud-lap-num">1</strong></span>
-            <span>BEST <strong id="hud-best-lap">--:--.---</strong></span>
-          </div>
+          <div id="hud-lap-time" class="gt-timer-value">00:00.000</div>
         </div>
       </div>
 
       <div class="gt-top-right">
-        <div class="gt-hint-bar">
-          <button id="btn-hud-mute" class="gt-audio-btn" title="サウンド ON/OFF">🔊 SOUND</button>
-          <span class="gt-key-hint"><kbd id="hint-key-respawn">R</kbd> RESPAWN</span>
-          <span class="gt-key-hint"><kbd id="hint-key-tcs">T</kbd> TCS</span>
-          <span class="gt-key-hint"><kbd id="hint-key-garage">G</kbd> GARAGE</span>
-          <span class="gt-key-hint"><kbd id="hint-key-pause">BS</kbd> PAUSE</span>
-          <span class="gt-key-hint"><kbd id="hint-key-camera">C</kbd> <span id="hud-camera-name">CHASE</span></span>
+        <div class="gt-minimap-panel">
+          <canvas id="gt-minimap-canvas" width="168" height="132"></canvas>
+          <span id="hud-surface-tag" class="gt-surface-tag">ASPHALT</span>
         </div>
       </div>
     </div>
 
-    <!-- Bottom Left: GT-style 4-Wheel Tire Temp / Wear Monitor -->
-    <div class="gt-hud-bottom-left">
-      <div class="gt-tire-panel">
-        <div class="gt-tire-header">
-          <span class="gt-panel-tag">TIRES</span>
-          <span id="hud-tire-compound" class="gt-compound-badge">RS</span>
-        </div>
-        <div class="gt-tire-chassis">
-          <div class="gt-tire-row">
+    <!-- Mid Right: Session Lap Times (Gray translucent; Purple translucent for session fastest) -->
+    <div class="gt-hud-mid-right">
+      <div id="hud-lap-list" class="gt-lap-list"></div>
+    </div>
+
+    <!-- Bottom Center: Compact Tires + Speedometer (w/ Fuel) + Center Digital & MFD + Tachometer (w/ Boost) -->
+    <div class="gt-hud-bottom-center">
+      <div class="gt-cockpit-cluster">
+        <!-- Compact 4-Wheel Tire Condition (Immediately left of Speedometer) -->
+        <div class="gt-tire-compact">
+          <div class="gt-tire-compact-top">
+            <span id="hud-tire-compound" class="gt-compound-badge">RS</span>
+            <span id="hud-drive-badge" class="gt-drive-mini">FR</span>
+          </div>
+          <div class="gt-tire-grid">
             <div class="gt-tire-unit" id="hud-tire-fl">
               <div class="gt-tire-temp">78°</div>
               <div class="gt-tire-box">
                 <div class="gt-tire-wear-fill" style="height: 100%"></div>
               </div>
-              <div class="gt-tire-pos">FL</div>
             </div>
             <div class="gt-tire-unit" id="hud-tire-fr">
               <div class="gt-tire-temp">78°</div>
               <div class="gt-tire-box">
                 <div class="gt-tire-wear-fill" style="height: 100%"></div>
               </div>
-              <div class="gt-tire-pos">FR</div>
             </div>
-          </div>
-          <div class="gt-chassis-spine">
-            <span id="hud-drive-badge">FR</span>
-          </div>
-          <div class="gt-tire-row">
             <div class="gt-tire-unit" id="hud-tire-rl">
               <div class="gt-tire-temp">80°</div>
               <div class="gt-tire-box">
                 <div class="gt-tire-wear-fill" style="height: 100%"></div>
               </div>
-              <div class="gt-tire-pos">RL</div>
             </div>
             <div class="gt-tire-unit" id="hud-tire-rr">
               <div class="gt-tire-temp">80°</div>
               <div class="gt-tire-box">
                 <div class="gt-tire-wear-fill" style="height: 100%"></div>
               </div>
-              <div class="gt-tire-pos">RR</div>
             </div>
           </div>
         </div>
-      </div>
 
-      <div class="gt-fuel-panel" id="hud-fuel-panel">
-        <div class="gt-fuel-header">
-          <span class="gt-panel-tag">FUEL</span>
-          <span id="hud-fuel-pct" class="gt-fuel-pct">100%</span>
-        </div>
-        <div class="gt-fuel-bar-track">
-          <div id="hud-fuel-bar" class="gt-fuel-bar-fill" style="width: 100%"></div>
-          <div class="gt-fuel-ticks">
-            <span></span><span></span><span></span>
-          </div>
-        </div>
-        <div class="gt-fuel-meta">
-          <span id="hud-fuel-liters">68.0 L</span>
-          <span id="hud-fuel-status" class="gt-fuel-status">E — F</span>
-        </div>
-      </div>
-    </div>
-
-    <!-- Bottom Center: Gran Turismo Style Instrument Cluster (+ Turbo Boost Gauge when TB equipped) -->
-    <div class="gt-hud-bottom-center">
-      <!-- Turbo Boost Pressure Gauge (shown only when Turbocharger is equipped) -->
-      <div id="hud-boost-panel" class="gt-boost-panel hidden">
-        <canvas id="gt-boost-canvas" width="124" height="124"></canvas>
-      </div>
-
-      <div class="gt-cluster">
-        <!-- Shift Light Strip -->
-        <div id="hud-shift-lights" class="gt-shift-lights">
-          <span class="shift-led"></span>
-          <span class="shift-led"></span>
-          <span class="shift-led"></span>
-          <span class="shift-led"></span>
-          <span class="shift-led"></span>
-          <span class="shift-led"></span>
-          <span class="shift-led"></span>
-          <span class="shift-led"></span>
-          <span class="shift-led"></span>
-          <span class="shift-led"></span>
+        <!-- Analog Speedometer with Built-in Fuel Gauge -->
+        <div class="gt-dial-wrap gt-dial-speed">
+          <canvas id="gt-speed-canvas" width="188" height="188"></canvas>
         </div>
 
-        <!-- High-DPI Curved Tachometer Canvas -->
-        <canvas id="gt-tacho-canvas" width="520" height="146"></canvas>
-
-        <!-- Center Digital Readout Row -->
-        <div class="gt-cluster-readouts">
-          <!-- Brake Pedal Bar -->
-          <div class="gt-pedal-col">
-            <div class="gt-pedal-track brake">
-              <div id="hud-brake-bar" class="gt-pedal-fill"></div>
+        <!-- Center Stack: Top = Shift Indicator + Digital Speed & Gear, Bottom = Switchable MFD -->
+        <div class="gt-center-stack">
+          <div class="gt-center-top">
+            <div id="hud-shift-lights" class="gt-shift-lights">
+              <span class="shift-led"></span>
+              <span class="shift-led"></span>
+              <span class="shift-led"></span>
+              <span class="shift-led"></span>
+              <span class="shift-led"></span>
+              <span class="shift-led"></span>
+              <span class="shift-led"></span>
+              <span class="shift-led"></span>
+              <span class="shift-led"></span>
+              <span class="shift-led"></span>
             </div>
-            <span class="gt-pedal-lbl">BRK</span>
-          </div>
-
-          <!-- Left Telemetry: Power & RPM -->
-          <div class="gt-power-block">
-            <div class="gt-metric-line">
-              <span id="hud-power-ps" class="gt-metric-num">0</span>
-              <span class="gt-metric-unit">PS</span>
-            </div>
-            <div class="gt-metric-sub">
-              <span id="hud-rpm-num">1000</span> <small>RPM</small>
+            <div class="gt-digital-row">
+              <div class="gt-speed-digital">
+                <span id="hud-speed-val" class="gt-speed-num">0</span>
+                <span class="gt-speed-unit">km/h</span>
+              </div>
+              <div class="gt-gear-digital">
+                <span id="hud-gear-val" class="gt-gear-num">N</span>
+                <span id="hud-shift-mode" class="gt-shift-mode-tag">MT</span>
+              </div>
             </div>
           </div>
 
-          <!-- Gear Box -->
-          <div class="gt-gear-block">
-            <div id="hud-gear-val" class="gt-gear-num">N</div>
-            <div id="hud-shift-mode" class="gt-shift-mode-tag">MT</div>
-          </div>
-
-          <!-- Speedometer -->
-          <div class="gt-speed-block">
-            <div id="hud-speed-val" class="gt-speed-num">0</div>
-            <div class="gt-speed-unit">km/h</div>
-          </div>
-
-          <!-- Throttle Pedal Bar -->
-          <div class="gt-pedal-col">
-            <div class="gt-pedal-track throttle">
-              <div id="hud-throttle-bar" class="gt-pedal-fill"></div>
+          <!-- Switchable Multi-Function Display (Q: prev / W: next) -->
+          <div class="gt-mfd-box">
+            <div class="gt-mfd-header">
+              <span id="hud-mfd-prev-key" class="gt-mfd-key">Q</span>
+              <span id="hud-mfd-title" class="gt-mfd-title">G-METER</span>
+              <span id="hud-mfd-next-key" class="gt-mfd-key">W</span>
             </div>
-            <span class="gt-pedal-lbl">THR</span>
+            <canvas id="gt-mfd-canvas" width="144" height="128"></canvas>
+            <div class="gt-mfd-footer">
+              <span id="hud-mfd-sub" class="gt-mfd-sub">0.00 G</span>
+              <div id="hud-mfd-dots" class="gt-mfd-dots"></div>
+            </div>
+          </div>
+
+          <div class="gt-assist-strip">
+            <span id="hud-hb-lamp" class="gt-lamp">HB</span>
+            <span id="hud-tcs-lamp" class="gt-lamp gt-lamp-tcs">TCS 2</span>
           </div>
         </div>
 
-        <!-- Bottom Status Strip: Steering indicator + Assists/Handbrake -->
-        <div class="gt-steer-strip">
-          <span id="hud-hb-lamp" class="gt-lamp">HB</span>
-          <span id="hud-tcs-lamp" class="gt-lamp gt-lamp-tcs">TCS 2</span>
-          <div class="gt-steer-track">
-            <div class="gt-steer-center-mark"></div>
-            <div id="hud-steer-dot" class="gt-steer-dot"></div>
-          </div>
-          <span id="hud-df-readout" class="gt-df-tag">DF 0kg</span>
-        </div>
-      </div>
-    </div>
-
-    <!-- Bottom Right: Live Mini-Map & G-Force -->
-    <div class="gt-hud-bottom-right">
-      <div class="gt-minimap-panel">
-        <div class="gt-minimap-header">
-          <span class="gt-panel-tag">COURSE MAP</span>
-          <span id="hud-surface-tag" class="gt-surface-tag">ASPHALT</span>
-        </div>
-        <canvas id="gt-minimap-canvas" width="150" height="120"></canvas>
-      </div>
-      <div class="gt-gmeter-panel">
-        <canvas id="gt-gmeter-canvas" width="110" height="110"></canvas>
-        <div class="gt-gmeter-footer">
-          <span id="hud-g-lat">0.00 G</span>
+        <!-- Analog Tachometer with Built-in Boost Gauge -->
+        <div class="gt-dial-wrap gt-dial-tacho">
+          <canvas id="gt-tacho-canvas" width="188" height="188"></canvas>
         </div>
       </div>
     </div>

@@ -160,6 +160,9 @@ class GameApp {
     }
     this.vehicle.reset(spawn.pos, spawn.heading, spawn.trackHint);
     this.lastTelemetry = this.vehicle.physics.getTelemetry({ throttle: 0, brake: 0, handbrake: 0, steer: 0 });
+    this.lastTelemetry.sessionLaps = this.trackCollider.sessionLaps;
+    this.lastTelemetry.sessionFastestLap = this.trackCollider.sessionFastestLap;
+    this.ui.hud.resetSessionLaps();
     this.sceneManager.snapCameraToTarget(this.vehicle.root);
     this.lastGear = 1;
     this.lowFuelWarned = false;
@@ -263,6 +266,16 @@ class GameApp {
       this.cycleCameraView();
     });
 
+    // MFD page switch (Default: Q = prev, W = next) — works in BOTH driving & replay!
+    this.input.onAction('mfdPrev', () => {
+      if (this.state.screen !== 'driving' || this.state.activeModal !== null) return;
+      this.ui.hud.cycleMfd(-1);
+    });
+    this.input.onAction('mfdNext', () => {
+      if (this.state.screen !== 'driving' || this.state.activeModal !== null) return;
+      this.ui.hud.cycleMfd(1);
+    });
+
     // TCS quick-cycle toggle (Default: T)
     this.input.onAction('tcs', () => {
       if (this.state.isPaused() || this.replay.isPlaying()) return;
@@ -319,6 +332,9 @@ class GameApp {
     this.trackCollider.resetProgress(true);
     this.vehicle.reset(spawn.pos, spawn.heading, spawn.trackHint);
     this.lastTelemetry = this.vehicle.physics.getTelemetry({ throttle: 0, brake: 0, handbrake: 0, steer: 0 });
+    this.lastTelemetry.sessionLaps = this.trackCollider.sessionLaps;
+    this.lastTelemetry.sessionFastestLap = this.trackCollider.sessionFastestLap;
+    this.ui.hud.resetSessionLaps();
     this.sceneManager.snapCameraToTarget(this.vehicle.root);
     this.lastGear = 1;
     this.lowFuelWarned = false;
@@ -333,6 +349,7 @@ class GameApp {
     if (this.trackCollider) {
       const spawn = this.trackCollider.getSpawnTransform();
       this.trackCollider.resetProgress();
+      this.ui.hud.resetSessionLaps();
       this.vehicle.reset(spawn.pos, spawn.heading, spawn.trackHint);
       this.sceneManager.snapCameraToTarget(this.vehicle.root);
       this.lastGear = 1;
@@ -516,6 +533,8 @@ class GameApp {
       telemetry.lapTime = lapInfo.currentLapTime;
       telemetry.bestLap = lapInfo.bestLap;
       telemetry.lapCount = lapInfo.lapCount;
+      telemetry.sessionLaps = lapInfo.sessionLaps;
+      telemetry.sessionFastestLap = lapInfo.sessionFastestLap;
 
       if (lapInfo.lapCompleted && lapInfo.completedTime !== null) {
         const timeStr = this._formatTimeShort(lapInfo.completedTime);

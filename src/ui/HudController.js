@@ -1,60 +1,60 @@
 /**
- * Gran Turismo-inspired Driving HUD Controller
- * Renders sweeping GT tachometer arc, shift LEDs, digital speed/gear/PS,
- * vertical brake/throttle pedal gauges, 4-wheel tire temp/wear monitor, and G-meter.
+ * Transparent Motorsport Cockpit Driving HUD Controller
+ * - Top Left: Circuit weather & temperature conditions (no circuit name)
+ * - Top Center: Live current lap time
+ * - Top Right: Full circuit overview map
+ * - Mid Right: Session lap times ("Lap | Time", translucent gray; purple for session fastest)
+ * - Bottom Center: Compact Tires + Analog Speedometer (w/ Fuel) + Digital/Shift/MFD (Q/W) + Analog Tachometer (w/ Boost)
  */
+
+const MFD_PAGES = [
+  { id: 'gmeter', title: 'G-METER' },
+  { id: 'zoom_map', title: 'ZOOM MAP' },
+];
+
 export class HudController {
   constructor() {
     this.root = document.getElementById('hud-driving');
 
-    this.tachoCanvas = document.getElementById('gt-tacho-canvas');
-    this.tachoCtx = this.tachoCanvas.getContext('2d');
-    this.boostPanel = document.getElementById('hud-boost-panel');
-    this.boostCanvas = document.getElementById('gt-boost-canvas');
-    this.boostCtx = this.boostCanvas ? this.boostCanvas.getContext('2d') : null;
-    this.gCanvas = document.getElementById('gt-gmeter-canvas');
-    this.gCtx = this.gCanvas.getContext('2d');
+    // Top bar elements
+    this.elWeatherBadge = document.getElementById('hud-weather-badge');
+    this.elAirTemp = document.getElementById('hud-air-temp');
+    this.elTrackTemp = document.getElementById('hud-track-temp');
+    this.elTrackMu = document.getElementById('hud-track-mu');
+    this.elLapTime = document.getElementById('hud-lap-time');
     this.mapCanvas = document.getElementById('gt-minimap-canvas');
     this.mapCtx = this.mapCanvas.getContext('2d');
     this.elSurfaceTag = document.getElementById('hud-surface-tag');
-    this.mapCache = null;
 
-    this.elCircuitName = document.getElementById('hud-circuit-name');
-    this.elWeatherBadge = document.getElementById('hud-weather-badge');
-    this.elCarSummary = document.getElementById('hud-car-summary');
-    this.elLapTime = document.getElementById('hud-lap-time');
-    this.elLapNum = document.getElementById('hud-lap-num');
-    this.elBestLap = document.getElementById('hud-best-lap');
-    this.elCameraName = document.getElementById('hud-camera-name');
+    // Mid-right session lap list
+    this.elLapList = document.getElementById('hud-lap-list');
+    this._renderedLapSignature = '';
 
-    this.elHintGarage = document.getElementById('hint-key-garage');
-    this.elHintPause = document.getElementById('hint-key-pause');
-    this.elHintCamera = document.getElementById('hint-key-camera');
-    this.elHintTcs = document.getElementById('hint-key-tcs');
-    this.elHintRespawn = document.getElementById('hint-key-respawn');
+    // Bottom-center gauges & digital readouts
+    this.speedCanvas = document.getElementById('gt-speed-canvas');
+    this.speedCtx = this.speedCanvas.getContext('2d');
+    this.tachoCanvas = document.getElementById('gt-tacho-canvas');
+    this.tachoCtx = this.tachoCanvas.getContext('2d');
+    this.mfdCanvas = document.getElementById('gt-mfd-canvas');
+    this.mfdCtx = this.mfdCanvas.getContext('2d');
 
     this.elShiftLights = document.getElementById('hud-shift-lights');
     this.shiftLeds = Array.from(this.elShiftLights.querySelectorAll('.shift-led'));
-
-    this.elPowerPS = document.getElementById('hud-power-ps');
-    this.elRpmNum = document.getElementById('hud-rpm-num');
+    this.elSpeedVal = document.getElementById('hud-speed-val');
     this.elGearVal = document.getElementById('hud-gear-val');
     this.elShiftMode = document.getElementById('hud-shift-mode');
-    this.elSpeedVal = document.getElementById('hud-speed-val');
-    this.elBrakeBar = document.getElementById('hud-brake-bar');
-    this.elThrottleBar = document.getElementById('hud-throttle-bar');
     this.elHbLamp = document.getElementById('hud-hb-lamp');
     this.elTcsLamp = document.getElementById('hud-tcs-lamp');
-    this.elSteerDot = document.getElementById('hud-steer-dot');
-    this.elDfReadout = document.getElementById('hud-df-readout');
-    this.elGLat = document.getElementById('hud-g-lat');
 
-    this.elFuelPanel = document.getElementById('hud-fuel-panel');
-    this.elFuelPct = document.getElementById('hud-fuel-pct');
-    this.elFuelBar = document.getElementById('hud-fuel-bar');
-    this.elFuelLiters = document.getElementById('hud-fuel-liters');
-    this.elFuelStatus = document.getElementById('hud-fuel-status');
+    // MFD header/footer
+    this.elMfdPrevKey = document.getElementById('hud-mfd-prev-key');
+    this.elMfdNextKey = document.getElementById('hud-mfd-next-key');
+    this.elMfdTitle = document.getElementById('hud-mfd-title');
+    this.elMfdSub = document.getElementById('hud-mfd-sub');
+    this.elMfdDots = document.getElementById('hud-mfd-dots');
+    this.mfdIndex = 0;
 
+    // Compact tires
     this.elCompound = document.getElementById('hud-tire-compound');
     this.elDriveBadge = document.getElementById('hud-drive-badge');
     this.tireEls = {
@@ -64,39 +64,17 @@ export class HudController {
       RR: this._cacheTireEl('hud-tire-rr'),
     };
 
-    this._setupHiDpiCanvas(this.tachoCanvas, 512, 112);
-    if (this.boostCanvas) this._setupHiDpiCanvas(this.boostCanvas, 124, 124);
-    this._setupHiDpiCanvas(this.gCanvas, 110, 110);
-    this._setupHiDpiCanvas(this.mapCanvas, 150, 120);
+    this._setupHiDpiCanvas(this.speedCanvas, 188, 188);
+    this._setupHiDpiCanvas(this.tachoCanvas, 188, 188);
+    this._setupHiDpiCanvas(this.mfdCanvas, 144, 128);
+    this._setupHiDpiCanvas(this.mapCanvas, 168, 132);
+
+    this.mapCache = null;
     this.flashTimer = 0;
     this._displayManifoldBar = 0;
-  }
+    this._speedDialMax = 320;
 
-  setTrackMap(trackData) {
-    const pts = trackData.samples;
-    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-    for (const p of pts) {
-      if (p.x < minX) minX = p.x;
-      if (p.x > maxX) maxX = p.x;
-      if (p.z < minZ) minZ = p.z;
-      if (p.z > maxZ) maxZ = p.z;
-    }
-    const W = 150, H = 120, pad = 12;
-    const spanX = Math.max(1, maxX - minX);
-    const spanZ = Math.max(1, maxZ - minZ);
-    const scale = Math.min((W - pad * 2) / spanX, (H - pad * 2) / spanZ);
-    const ox = (W - spanX * scale) * 0.5 + maxX * scale;
-    const oz = (H - spanZ * scale) * 0.5 - minZ * scale;
-
-    this.mapCache = {
-      pts,
-      pitPts: trackData.pitLane.samples,
-      W,
-      H,
-      scale,
-      ox,
-      oz,
-    };
+    this._renderMfdHeader();
   }
 
   _cacheTireEl(id) {
@@ -120,30 +98,93 @@ export class HudController {
     this.root.classList.toggle('hidden', !visible);
   }
 
-  updateSessionHeader(sessionConfig, machineSummary, cameraName) {
-    const { circuit, layout, weather } = sessionConfig;
-    const layoutSuffix = circuit.layouts.length > 1 ? ` · ${layout.name}` : '';
-    this.elCircuitName.textContent = `${circuit.name}${layoutSuffix}`;
-    this.elWeatherBadge.textContent = `${weather.icon} ${weather.name} · μ${weather.surfaceMu.toFixed(2)}`;
-    this.elCarSummary.textContent = machineSummary;
-    if (cameraName) this.elCameraName.textContent = cameraName;
+  setTrackMap(trackData) {
+    const pts = trackData.samples;
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const p of pts) {
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.z < minZ) minZ = p.z;
+      if (p.z > maxZ) maxZ = p.z;
+    }
+    const W = 168, H = 132, pad = 12;
+    const spanX = Math.max(1, maxX - minX);
+    const spanZ = Math.max(1, maxZ - minZ);
+    const scale = Math.min((W - pad * 2) / spanX, (H - pad * 2) / spanZ);
+    const ox = (W - spanX * scale) * 0.5 + maxX * scale;
+    const oz = (H - spanZ * scale) * 0.5 - minZ * scale;
+
+    this.mapCache = {
+      pts,
+      pitPts: trackData.pitLane.samples,
+      W,
+      H,
+      scale,
+      ox,
+      oz,
+    };
+  }
+
+  resetSessionLaps() {
+    this._renderedLapSignature = '';
+    if (this.elLapList) this.elLapList.innerHTML = '';
+  }
+
+  cycleMfd(delta = 1) {
+    const len = MFD_PAGES.length;
+    this.mfdIndex = ((this.mfdIndex + delta) % len + len) % len;
+    this._renderMfdHeader();
+    return MFD_PAGES[this.mfdIndex];
+  }
+
+  _renderMfdHeader() {
+    const page = MFD_PAGES[this.mfdIndex];
+    if (this.elMfdTitle) this.elMfdTitle.textContent = page.title;
+    if (this.elMfdDots) {
+      this.elMfdDots.innerHTML = MFD_PAGES.map(
+        (_, i) => `<span class="gt-mfd-dot${i === this.mfdIndex ? ' active' : ''}"></span>`
+      ).join('');
+    }
+  }
+
+  updateSessionHeader(sessionConfig) {
+    const weather = sessionConfig?.weather;
+    if (!weather) return;
+    if (this.elWeatherBadge) {
+      this.elWeatherBadge.textContent = `${weather.icon} ${weather.name}`;
+    }
+    if (this.elAirTemp) {
+      const airC = weather.airTempC ?? 22;
+      this.elAirTemp.textContent = `AIR ${airC}°C`;
+    }
+    if (this.elTrackTemp) {
+      const trkC = weather.trackTempC ?? 30;
+      this.elTrackTemp.textContent = `TRK ${trkC}°C`;
+    }
+    if (this.elTrackMu) {
+      this.elTrackMu.textContent = `μ ${weather.surfaceMu.toFixed(2)}`;
+    }
   }
 
   updateKeyHints(bindings) {
-    if (bindings.garage) this.elHintGarage.textContent = bindings.garage.label;
-    if (bindings.pause) this.elHintPause.textContent = bindings.pause.label === 'BACKSPACE' ? 'BS' : bindings.pause.label;
-    if (bindings.camera) this.elHintCamera.textContent = bindings.camera.label;
-    if (bindings.tcs && this.elHintTcs) this.elHintTcs.textContent = bindings.tcs.label;
-    if (bindings.respawn && this.elHintRespawn) this.elHintRespawn.textContent = bindings.respawn.label;
+    if (bindings.mfdPrev && this.elMfdPrevKey) this.elMfdPrevKey.textContent = bindings.mfdPrev.label;
+    if (bindings.mfdNext && this.elMfdNextKey) this.elMfdNextKey.textContent = bindings.mfdNext.label;
   }
 
   update(telemetry, dt) {
     this.flashTimer += dt;
 
-    // Digital readouts
-    this.elSpeedVal.textContent = String(Math.round(telemetry.speedKmh));
-    this.elPowerPS.textContent = String(Math.round(telemetry.powerPS));
-    this.elRpmNum.textContent = String(Math.round(telemetry.rpm));
+    // Top Center: Current lap time
+    if (this.elLapTime) {
+      this.elLapTime.textContent = this._formatLapTime(telemetry.lapTime || 0);
+    }
+
+    // Mid Right: Session lap times
+    this._updateLapList(telemetry.sessionLaps, telemetry.sessionFastestLap);
+
+    // Center Top: Digital speed, gear, shift mode & shift LEDs
+    const speedKmh = telemetry.speedKmh || 0;
+    this.elSpeedVal.textContent = String(Math.round(speedKmh));
 
     const txType = telemetry.transmissionType || 'SCT';
     const isCvt = txType === 'CVT';
@@ -158,47 +199,11 @@ export class HudController {
     this.elGearVal.textContent = gearText;
     const nearRedline = telemetry.rpm >= telemetry.revLimit * 0.93;
     this.elGearVal.classList.toggle('redline', nearRedline);
-    this.elShiftMode.textContent = isCvt ? 'CVT' : `${txType}·${telemetry.shiftMode}`;
+    this.elShiftMode.textContent = isCvt ? 'CVT' : telemetry.shiftMode;
 
-    // Turbo Boost Pressure Gauge (shown only when Turbocharger is equipped)
-    if (this.boostPanel && this.boostCtx) {
-      const isTurbo = telemetry.aspiration === 'TB';
-      this.boostPanel.classList.toggle('hidden', !isTurbo);
-      if (isTurbo) {
-        const targetBar = telemetry.manifoldBar ?? telemetry.boostBar ?? 0;
-        this._displayManifoldBar += (targetBar - this._displayManifoldBar) * Math.min(1, dt * 18);
-        this._drawBoostGauge(this._displayManifoldBar, telemetry.maxBoostBar || 1.5, telemetry.turboType || 'mid');
-      }
-    }
-
-    // Pedals & steering
-    this.elBrakeBar.style.height = `${Math.round(telemetry.brake * 100)}%`;
-    this.elThrottleBar.style.height = `${Math.round(telemetry.throttle * 100)}%`;
-    this.elHbLamp.classList.toggle('active', telemetry.handbrake > 0.2);
-
-    // TCS indicator lamp (OFF / Armed / Actively Intervening flash)
-    if (this.elTcsLamp) {
-      const tcsLv = telemetry.tcsLevel ?? 0;
-      this.elTcsLamp.textContent = tcsLv === 0 ? 'TCS OFF' : `TCS ${tcsLv}`;
-      this.elTcsLamp.classList.toggle('armed', tcsLv > 0 && !telemetry.tcsActive);
-      this.elTcsLamp.classList.toggle('intervening', Boolean(telemetry.tcsActive));
-    }
-
-    const steerPct = 50 + telemetry.steer * 46;
-    this.elSteerDot.style.left = `${steerPct.toFixed(1)}%`;
-    this.elDfReadout.textContent = `DF ${Math.round(telemetry.downforceKg)}kg`;
-
-    // Fuel gauge indicator
-    this._updateFuel(telemetry.fuelL, telemetry.fuelCapacityL, telemetry.fuelFraction);
-
-    // Lap timer
-    this.elLapTime.textContent = this._formatLapTime(telemetry.lapTime);
-    this.elLapNum.textContent = String(telemetry.lapCount);
-    this.elBestLap.textContent = telemetry.bestLap ? this._formatLapTime(telemetry.bestLap) : '--:--.---';
-
-    // Shift Lights (GT7 progressive LEDs + flash at redline)
+    // Shift Indicator LEDs
     const revStart = telemetry.revLimit * 0.72;
-    const revProgress = Math.max(0, Math.min(1, (telemetry.rpm - revStart) / (telemetry.revLimit - revStart)));
+    const revProgress = Math.max(0, Math.min(1, (telemetry.rpm - revStart) / Math.max(1, telemetry.revLimit - revStart)));
     const activeLeds = Math.round(revProgress * this.shiftLeds.length);
     const shouldFlash = telemetry.rpm >= telemetry.revLimit * 0.96 && Math.floor(this.flashTimer * 14) % 2 === 0;
     this.elShiftLights.classList.toggle('shift-flash', shouldFlash);
@@ -212,122 +217,73 @@ export class HudController {
       }
     });
 
-    // 4-Wheel Tire HUD
+    // Assist lamps
+    this.elHbLamp.classList.toggle('active', telemetry.handbrake > 0.2);
+    if (this.elTcsLamp) {
+      const tcsLv = telemetry.tcsLevel ?? 0;
+      this.elTcsLamp.textContent = tcsLv === 0 ? 'TCS OFF' : `TCS ${tcsLv}`;
+      this.elTcsLamp.classList.toggle('armed', tcsLv > 0 && !telemetry.tcsActive);
+      this.elTcsLamp.classList.toggle('intervening', Boolean(telemetry.tcsActive));
+    }
+
+    // Smooth manifold/boost reading for built-in boost gauge inside Tachometer
+    const targetBar =
+      telemetry.aspiration === 'TB'
+        ? (telemetry.manifoldBar ?? telemetry.boostBar ?? 0)
+        : telemetry.aspiration === 'SC'
+          ? (telemetry.boostBar ?? 0)
+          : 0;
+    this._displayManifoldBar += (targetBar - this._displayManifoldBar) * Math.min(1, dt * 18);
+
+    // Compact 4-Wheel Tire Condition
     this.elCompound.textContent = telemetry.tireSpec.code;
     this.elDriveBadge.textContent = telemetry.drivetrain;
     this._updateTires(telemetry.tires, telemetry.tireSpec);
 
-    // Draw Gran Turismo Tachometer, G-Meter & Live Mini-Map canvases
-    this._drawTachometer(telemetry.rpm, telemetry.revLimit, telemetry.maxRpmScale);
-    this._drawGMeter(telemetry.latG, telemetry.lonG);
+    // Draw Speedometer (w/ Fuel), Tachometer (w/ Boost), Full Map & Active MFD Page
+    this._drawSpeedometer(speedKmh, telemetry.fuelFraction ?? 1, telemetry.fuelL ?? 0);
+    this._drawTachometer(
+      telemetry.rpm,
+      telemetry.revLimit,
+      telemetry.maxRpmScale,
+      this._displayManifoldBar,
+      telemetry.maxBoostBar || 1.5,
+      telemetry.aspiration || 'NA'
+    );
     this._drawMiniMap(telemetry.worldPos, telemetry.surfaceSample);
-    this.elGLat.textContent = `${Math.hypot(telemetry.latG, telemetry.lonG).toFixed(2)} G`;
+    this._drawActiveMfd(telemetry);
   }
 
-  _drawMiniMap(worldPos, surfaceSample) {
-    if (this.elSurfaceTag && surfaceSample) {
-      this.elSurfaceTag.className = 'gt-surface-tag';
-      if (surfaceSample.inPitBox) {
-        this.elSurfaceTag.textContent = 'PIT BOX';
-        this.elSurfaceTag.classList.add('pit');
-      } else if (surfaceSample.inPitLane) {
-        this.elSurfaceTag.textContent = 'PIT LANE';
-        this.elSurfaceTag.classList.add('pit');
-      } else if (surfaceSample.isBridge) {
-        this.elSurfaceTag.textContent = 'OVERPASS';
-        this.elSurfaceTag.classList.add('bridge');
-      } else if (surfaceSample.surfaceType === 'grass') {
-        this.elSurfaceTag.textContent = 'OFF TRACK';
-        this.elSurfaceTag.classList.add('offtrack');
-      } else if (surfaceSample.surfaceType === 'curb') {
-        this.elSurfaceTag.textContent = 'CURB';
-      } else {
-        this.elSurfaceTag.textContent = 'ASPHALT';
-      }
+  _updateLapList(sessionLaps, sessionFastestLap) {
+    if (!this.elLapList) return;
+    const laps = Array.isArray(sessionLaps) ? sessionLaps : [];
+    const fastestLapNum = sessionFastestLap ? sessionFastestLap.lap : -1;
+    const sig = `${laps.length}:${fastestLapNum}`;
+    if (sig === this._renderedLapSignature) return;
+    this._renderedLapSignature = sig;
+
+    if (laps.length === 0) {
+      this.elLapList.innerHTML = '';
+      return;
     }
 
-    if (!this.mapCache) return;
-    const { pts, pitPts, W, H, scale, ox, oz } = this.mapCache;
-    const ctx = this.mapCtx;
-    ctx.clearRect(0, 0, W, H);
-
-    // Un-mirrored projection: Three.js +X is Left, -X is Right, +Z is Forward (Up)
-    const toPx = (x, z) => [-x * scale + ox, H - (z * scale + oz)];
-
-    // Pit lane
-    if (pitPts.length > 2) {
-      ctx.strokeStyle = 'rgba(255, 170, 43, 0.75)';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      pitPts.forEach((p, idx) => {
-        const [px, py] = toPx(p.x, p.z);
-        if (idx === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      });
-      ctx.stroke();
+    // Show up to the latest 8 completed laps (ensure session fastest is always visible if older)
+    const maxVisible = 8;
+    const recent = laps.slice(-maxVisible);
+    if (sessionFastestLap && !recent.some((l) => l.lap === fastestLapNum)) {
+      recent[0] = sessionFastestLap;
     }
 
-    // Track loop (decimated slightly for fast 60fps 2D canvas draw)
-    const step = Math.max(1, Math.floor(pts.length / 260));
-    ctx.strokeStyle = 'rgba(224, 236, 250, 0.78)';
-    ctx.lineWidth = 2.6;
-    ctx.lineJoin = 'round';
-    ctx.beginPath();
-    for (let i = 0; i < pts.length; i += step) {
-      const [px, py] = toPx(pts[i].x, pts[i].z);
-      if (i === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-    }
-    ctx.closePath();
-    ctx.stroke();
-
-    // Start/Finish tick
-    const [sx, sy] = toPx(pts[0].x, pts[0].z);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(sx - 2.5, sy - 2.5, 5, 5);
-
-    // Live player marker
-    if (worldPos) {
-      const [cx, cy] = toPx(worldPos.x, worldPos.z);
-      ctx.fillStyle = '#ff253b';
-      ctx.shadowColor = 'rgba(255, 37, 59, 0.9)';
-      ctx.shadowBlur = 7;
-      ctx.beginPath();
-      ctx.arc(cx, cy, 4.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.shadowBlur = 0;
-
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(cx, cy, 1.8, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
-  _updateFuel(fuelL, fuelCapacityL, fuelFraction) {
-    if (!this.elFuelPanel) return;
-    const frac = Math.max(0, Math.min(1, fuelFraction ?? 1));
-    const pct = Math.round(frac * 100);
-    const liters = Math.max(0, fuelL ?? 0);
-
-    this.elFuelPct.textContent = `${pct}%`;
-    this.elFuelBar.style.width = `${(frac * 100).toFixed(1)}%`;
-    this.elFuelLiters.textContent = `${liters.toFixed(1)} / ${Math.round(fuelCapacityL || 0)} L`;
-
-    const isCritical = frac <= 0.1;
-    const isLow = !isCritical && frac <= 0.25;
-    this.elFuelPanel.classList.toggle('critical', isCritical);
-    this.elFuelPanel.classList.toggle('low', isLow);
-
-    if (liters <= 0.05) {
-      this.elFuelStatus.textContent = 'EMPTY';
-    } else if (isCritical) {
-      this.elFuelStatus.textContent = 'PIT NOW';
-    } else if (isLow) {
-      this.elFuelStatus.textContent = 'LOW';
-    } else {
-      this.elFuelStatus.textContent = 'E — F';
-    }
+    this.elLapList.innerHTML = recent
+      .map((entry) => {
+        const isFastest = entry.lap === fastestLapNum;
+        return `<div class="gt-lap-row${isFastest ? ' fastest' : ''}">` +
+          `<span class="gt-lap-num">${entry.lap}</span>` +
+          `<span class="gt-lap-sep">|</span>` +
+          `<span class="gt-lap-time">${this._formatLapTime(entry.time)}</span>` +
+          `</div>`;
+      })
+      .join('');
   }
 
   _updateTires(tires, spec) {
@@ -338,136 +294,357 @@ export class HudController {
       ui.fill.style.height = `${Math.max(4, Math.round(data.wear * 100))}%`;
 
       let color = '#e8f4ff';
-      let glow = 'rgba(232, 244, 255, 0.25)';
       if (data.temp < spec.optTempMin - 10) {
-        color = '#38a6ff'; // Cold blue
-        glow = 'rgba(56, 166, 255, 0.45)';
+        color = '#38a6ff';
       } else if (data.temp < spec.optTempMin) {
-        color = '#7ce0ff'; // Warming up
-        glow = 'rgba(124, 224, 255, 0.35)';
+        color = '#7ce0ff';
       } else if (data.temp <= spec.optTempMax) {
-        color = '#32e685'; // Optimal green
-        glow = 'rgba(50, 230, 133, 0.45)';
+        color = '#32e685';
       } else if (data.temp <= spec.optTempMax + 16) {
-        color = '#ffaa2b'; // Getting hot
-        glow = 'rgba(255, 170, 43, 0.5)';
+        color = '#ffaa2b';
       } else {
-        color = '#ff2a3f'; // Overheating
-        glow = 'rgba(255, 42, 63, 0.65)';
+        color = '#ff2a3f';
       }
 
       ui.box.style.borderColor = color;
-      ui.box.style.boxShadow = `0 0 10px ${glow}`;
       ui.fill.style.background =
         data.wear < 0.25
           ? 'linear-gradient(180deg, #ff4757, #9c1120)'
-          : `linear-gradient(180deg, ${color}, rgba(255,255,255,0.65))`;
+          : `linear-gradient(180deg, ${color}, rgba(255,255,255,0.68))`;
     }
   }
 
-  _drawTachometer(rpm, revLimit, maxScale) {
-    const ctx = this.tachoCtx;
-    const W = 512;
-    const H = 112;
-    ctx.clearRect(0, 0, W, H);
-
-    // Sweeping GT-style arched rev bar: rises gently from bottom-left then sweeps across top
-    const totalSegments = 64;
-    const rpmClamped = Math.max(0, Math.min(maxScale, rpm));
-    const activeRatio = rpmClamped / maxScale;
-    const redlineRatio = (revLimit * 0.9) / maxScale;
-    const limitRatio = revLimit / maxScale;
-
-    const getPoint = (t) => {
-      // Smooth curved arc across the top of the instrument cluster
-      const x = 18 + t * (W - 36);
-      const arch = Math.sin(t * Math.PI);
-      const y = 76 - arch * 54;
-      const dx = W - 36;
-      const dy = -Math.cos(t * Math.PI) * Math.PI * 54;
-      const angle = Math.atan2(dy, dx);
-      return { x, y, angle };
-    };
-
-    // Draw segmented rev bar (iconic GT Sport / GT7 crisp blocks)
-    for (let i = 0; i < totalSegments; i++) {
-      const t = i / (totalSegments - 1);
-      const pt = getPoint(t);
-      const isLit = t <= activeRatio;
-      const isRedZone = t >= redlineRatio;
-
-      ctx.save();
-      ctx.translate(pt.x, pt.y);
-      ctx.rotate(pt.angle);
-
-      const segW = 5.2;
-      const segH = isRedZone ? 17 : 14;
-
-      if (isLit) {
-        if (t >= redlineRatio) {
-          ctx.fillStyle = '#ff253b';
-          ctx.shadowColor = 'rgba(255, 37, 59, 0.85)';
-          ctx.shadowBlur = 10;
-        } else if (t >= redlineRatio - 0.14) {
-          ctx.fillStyle = '#ffbc38';
-          ctx.shadowColor = 'rgba(255, 188, 56, 0.55)';
-          ctx.shadowBlur = 6;
-        } else {
-          ctx.fillStyle = '#f2f8ff';
-          ctx.shadowColor = 'rgba(56, 214, 255, 0.45)';
-          ctx.shadowBlur = 6;
-        }
-      } else {
-        ctx.fillStyle = isRedZone ? 'rgba(230, 25, 46, 0.24)' : 'rgba(255, 255, 255, 0.12)';
-      }
-
-      ctx.fillRect(-segW / 2, -segH / 2, segW, segH);
-      ctx.restore();
-    }
-
-    // RPM scale numbers along the arc
-    const maxK = Math.round(maxScale / 1000);
-    const stepK = maxK > 14 ? 2 : 1;
-    ctx.font = '700 11px Rajdhani, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-
-    for (let k = 0; k <= maxK; k += stepK) {
-      const t = (k * 1000) / maxScale;
-      if (t > 1) break;
-      const pt = getPoint(t);
-      const nx = -Math.sin(pt.angle);
-      const ny = Math.cos(pt.angle);
-      const labelX = pt.x + nx * 19;
-      const labelY = pt.y + ny * 19;
-
-      ctx.fillStyle = t >= redlineRatio ? '#ff4a5c' : 'rgba(220, 232, 248, 0.72)';
-      ctx.fillText(String(k), labelX, labelY);
-    }
-
-    // Redline marker notch
-    if (limitRatio <= 1) {
-      const lp = getPoint(limitRatio);
-      ctx.save();
-      ctx.translate(lp.x, lp.y);
-      ctx.rotate(lp.angle);
-      ctx.fillStyle = '#ff253b';
-      ctx.fillRect(-1.5, -13, 3, 26);
-      ctx.restore();
-    }
-  }
-
-  _drawGMeter(latG, lonG) {
-    const ctx = this.gCtx;
-    const S = 110;
+  /**
+   * Circular Analog Speedometer (transparent background) with built-in Fuel Gauge inside the lower dial.
+   */
+  _drawSpeedometer(speedKmh, fuelFraction, fuelL) {
+    const ctx = this.speedCtx;
+    const S = 188;
     const cx = S / 2;
     const cy = S / 2;
-    const maxR = 44;
+    const R = 78;
 
     ctx.clearRect(0, 0, S, S);
 
+    // Auto-expand ceiling cleanly for hypercars/F1 (320 -> 400 km/h)
+    if (speedKmh > 305) this._speedDialMax = 400;
+    else if (speedKmh < 240 && this._speedDialMax > 320) this._speedDialMax = 320;
+    const maxSpeed = this._speedDialMax;
+
+    const startAng = Math.PI * 0.75; // 135°
+    const totalSweep = Math.PI * 1.5; // 270°
+    const speedClamped = Math.max(0, Math.min(maxSpeed, speedKmh));
+    const curAng = startAng + (speedClamped / maxSpeed) * totalSweep;
+
+    // Outer subtle track ring
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, startAng, startAng + totalSweep);
+    ctx.stroke();
+
+    // Active speed progress arc
+    if (speedClamped > 0.5) {
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = '#38d6ff';
+      ctx.shadowColor = 'rgba(56, 214, 255, 0.75)';
+      ctx.shadowBlur = 7;
+      ctx.beginPath();
+      ctx.arc(cx, cy, R, startAng, curAng);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+    }
+
+    // Scale ticks & labels
+    const majorStep = maxSpeed >= 400 ? 50 : 40;
+    const minorStep = majorStep / 2;
+    ctx.lineCap = 'butt';
+    ctx.font = '700 10.5px Rajdhani, Inter, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    for (let v = 0; v <= maxSpeed; v += minorStep) {
+      const t = v / maxSpeed;
+      const a = startAng + t * totalSweep;
+      const cosA = Math.cos(a);
+      const sinA = Math.sin(a);
+      const isMajor = v % majorStep === 0;
+
+      ctx.strokeStyle = isMajor ? 'rgba(255, 255, 255, 0.92)' : 'rgba(255, 255, 255, 0.42)';
+      ctx.lineWidth = isMajor ? 2 : 1;
+      ctx.beginPath();
+      ctx.moveTo(cx + cosA * (R - (isMajor ? 10 : 6)), cy + sinA * (R - (isMajor ? 10 : 6)));
+      ctx.lineTo(cx + cosA * (R - 1), cy + sinA * (R - 1));
+      ctx.stroke();
+
+      if (isMajor) {
+        const lx = cx + cosA * (R - 22);
+        const ly = cy + sinA * (R - 22);
+        ctx.fillStyle = 'rgba(240, 248, 255, 0.92)';
+        ctx.fillText(String(v), lx, ly);
+      }
+    }
+
+    // Dial title
+    ctx.fillStyle = 'rgba(210, 228, 248, 0.78)';
+    ctx.font = '700 9px Rajdhani, Inter, sans-serif';
+    ctx.fillText('KM/H', cx, cy - 22);
+
+    // Built-in Fuel Gauge inside the lower half of the Speedometer
+    const frac = Math.max(0, Math.min(1, fuelFraction));
+    const isCritical = frac <= 0.1;
+    const isLow = !isCritical && frac <= 0.25;
+    const blinkOff = isCritical && Math.floor(this.flashTimer * 6) % 2 === 0;
+
+    const barW = 68;
+    const barH = 6;
+    const barX = cx - barW / 2;
+    const barY = cy + 36;
+
+    ctx.fillStyle = isCritical ? '#ff4a5c' : isLow ? '#ffbc38' : 'rgba(220, 236, 255, 0.85)';
+    ctx.font = '700 8.5px Rajdhani, Inter, sans-serif';
+    ctx.fillText(`FUEL ${Math.round(frac * 100)}%`, cx, barY - 9);
+
+    // Track outline (transparent fill)
+    ctx.strokeStyle = isCritical ? 'rgba(255, 65, 85, 0.9)' : 'rgba(255, 255, 255, 0.45)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(barX, barY, barW, barH);
+
+    // Fuel fill bar
+    if (!blinkOff && frac > 0) {
+      ctx.fillStyle = isCritical ? '#ff384c' : isLow ? '#ffaa2b' : '#38d6ff';
+      ctx.fillRect(barX + 1, barY + 1, Math.max(1, (barW - 2) * frac), barH - 2);
+    }
+
+    // E / F markers & liters
+    ctx.font = '700 8px Rajdhani, Inter, sans-serif';
+    ctx.fillStyle = isCritical ? '#ff5868' : 'rgba(220, 234, 252, 0.8)';
+    ctx.textAlign = 'right';
+    ctx.fillText('E', barX - 4, barY + 3.5);
+    ctx.textAlign = 'left';
+    ctx.fillText('F', barX + barW + 4, barY + 3.5);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(205, 224, 245, 0.78)';
+    ctx.fillText(`${Math.max(0, fuelL).toFixed(1)}L`, cx, barY + 15);
+
+    // Needle
+    const cosN = Math.cos(curAng);
+    const sinN = Math.sin(curAng);
+    ctx.strokeStyle = '#ff3047';
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = 'round';
+    ctx.shadowColor = 'rgba(255, 48, 71, 0.8)';
+    ctx.shadowBlur = 6;
+    ctx.beginPath();
+    ctx.moveTo(cx - cosN * 12, cy - sinN * 12);
+    ctx.lineTo(cx + cosN * (R - 8), cy + sinN * (R - 8));
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+
+    // Center hub
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  /**
+   * Circular Analog Tachometer (transparent background) with built-in Boost Gauge inside the lower dial.
+   */
+  _drawTachometer(rpm, revLimit, maxScale, manifoldBar, maxBoostBar, aspiration) {
+    const ctx = this.tachoCtx;
+    const S = 188;
+    const cx = S / 2;
+    const cy = S / 2;
+    const R = 78;
+
+    ctx.clearRect(0, 0, S, S);
+
+    const startAng = Math.PI * 0.75; // 135°
+    const totalSweep = Math.PI * 1.5; // 270°
+    const rpmClamped = Math.max(0, Math.min(maxScale, rpm));
+    const curAng = startAng + (rpmClamped / maxScale) * totalSweep;
+    const redStartAng = startAng + ((revLimit * 0.9) / maxScale) * totalSweep;
+    const limitAng = startAng + Math.min(1, revLimit / maxScale) * totalSweep;
+
+    // Base ring
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, startAng, startAng + totalSweep);
+    ctx.stroke();
+
+    // Redline zone arc
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = 'rgba(255, 37, 59, 0.55)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, redStartAng, startAng + totalSweep);
+    ctx.stroke();
+
+    // Active RPM progress arc
+    if (rpmClamped > 50) {
+      const inRed = rpmClamped >= revLimit * 0.9;
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = inRed ? '#ff253b' : '#ffffff';
+      ctx.shadowColor = inRed ? 'rgba(255, 37, 59, 0.85)' : 'rgba(255, 255, 255, 0.6)';
+      ctx.shadowBlur = 7;
+      ctx.beginPath();
+      ctx.arc(cx, cy, R, startAng, curAng);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+    }
+
+    // RPM ticks & numbers (x1000)
+    const maxK = Math.round(maxScale / 1000);
+    const stepK = maxK > 12 ? 2 : 1;
+    ctx.lineCap = 'butt';
+    ctx.font = '700 10.5px Rajdhani, Inter, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    for (let k = 0; k <= maxK; k += 0.5) {
+      const t = (k * 1000) / maxScale;
+      if (t > 1.001) break;
+      const a = startAng + t * totalSweep;
+      const cosA = Math.cos(a);
+      const sinA = Math.sin(a);
+      const isMajor = Math.abs(k - Math.round(k)) < 0.01;
+      const isRed = k * 1000 >= revLimit * 0.9;
+
+      ctx.strokeStyle = isRed
+        ? '#ff4558'
+        : isMajor
+          ? 'rgba(255, 255, 255, 0.92)'
+          : 'rgba(255, 255, 255, 0.38)';
+      ctx.lineWidth = isMajor ? 2 : 1;
+      ctx.beginPath();
+      ctx.moveTo(cx + cosA * (R - (isMajor ? 10 : 6)), cy + sinA * (R - (isMajor ? 10 : 6)));
+      ctx.lineTo(cx + cosA * (R - 1), cy + sinA * (R - 1));
+      ctx.stroke();
+
+      if (isMajor && Math.round(k) % stepK === 0) {
+        const lx = cx + cosA * (R - 22);
+        const ly = cy + sinA * (R - 22);
+        ctx.fillStyle = isRed ? '#ff5868' : 'rgba(240, 248, 255, 0.92)';
+        ctx.fillText(String(Math.round(k)), lx, ly);
+      }
+    }
+
+    // Rev-limit notch
+    const cosL = Math.cos(limitAng);
+    const sinL = Math.sin(limitAng);
+    ctx.strokeStyle = '#ff253b';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(cx + cosL * (R - 12), cy + sinL * (R - 12));
+    ctx.lineTo(cx + cosL * (R + 2), cy + sinL * (R + 2));
+    ctx.stroke();
+
+    // Dial title
+    ctx.fillStyle = 'rgba(210, 228, 248, 0.78)';
+    ctx.font = '700 8.5px Rajdhani, Inter, sans-serif';
+    ctx.fillText('RPM x1000', cx, cy - 22);
+
+    // Built-in Boost Gauge inside the lower half of the Tachometer
+    const barW = 70;
+    const barH = 6;
+    const barX = cx - barW / 2;
+    const barY = cy + 36;
+    const hasForcedInduction = aspiration === 'TB' || aspiration === 'SC';
+
+    ctx.font = '700 8.5px Rajdhani, Inter, sans-serif';
+    ctx.fillStyle = hasForcedInduction ? 'rgba(220, 236, 255, 0.88)' : 'rgba(185, 205, 228, 0.6)';
+    ctx.fillText(aspiration === 'SC' ? 'S/C BOOST' : 'BOOST', cx, barY - 9);
+
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(barX, barY, barW, barH);
+
+    if (hasForcedInduction) {
+      const minBar = aspiration === 'TB' ? -0.6 : 0;
+      const ceilBar = Math.max(0.8, maxBoostBar || 1.2);
+      const zeroRatio = (0 - minBar) / (ceilBar - minBar);
+      const valRatio = Math.max(0, Math.min(1, (manifoldBar - minBar) / (ceilBar - minBar)));
+      const zeroX = barX + 1 + (barW - 2) * zeroRatio;
+      const valX = barX + 1 + (barW - 2) * valRatio;
+
+      // Zero mark tick
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+      ctx.fillRect(zeroX - 0.5, barY - 1, 1, barH + 2);
+
+      // Active boost/vacuum bar
+      if (manifoldBar >= 0) {
+        const boostRatio = ceilBar > 0 ? manifoldBar / ceilBar : 0;
+        ctx.fillStyle = boostRatio > 0.85 ? '#ff3047' : boostRatio > 0.5 ? '#ffaa2b' : '#38d6ff';
+        ctx.fillRect(zeroX, barY + 1, Math.max(1, valX - zeroX), barH - 2);
+      } else {
+        ctx.fillStyle = 'rgba(120, 175, 240, 0.78)';
+        ctx.fillRect(valX, barY + 1, Math.max(1, zeroX - valX), barH - 2);
+      }
+
+      const sign = manifoldBar > 0.005 ? '+' : '';
+      ctx.fillStyle = manifoldBar >= ceilBar * 0.85 ? '#ff5868' : '#e8f4ff';
+      ctx.font = '700 9px Rajdhani, Inter, sans-serif';
+      ctx.fillText(`${sign}${manifoldBar.toFixed(2)} BAR`, cx, barY + 15);
+    } else {
+      ctx.fillStyle = 'rgba(190, 208, 230, 0.65)';
+      ctx.font = '700 8.5px Rajdhani, Inter, sans-serif';
+      ctx.fillText('N/A', cx, barY + 15);
+    }
+
+    // Needle
+    const cosN = Math.cos(curAng);
+    const sinN = Math.sin(curAng);
+    ctx.strokeStyle = '#ff3047';
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = 'round';
+    ctx.shadowColor = 'rgba(255, 48, 71, 0.85)';
+    ctx.shadowBlur = 6;
+    ctx.beginPath();
+    ctx.moveTo(cx - cosN * 12, cy - sinN * 12);
+    ctx.lineTo(cx + cosN * (R - 8), cy + sinN * (R - 8));
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+
+    // Center hub
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  /**
+   * Renders the currently selected MFD page (extensible via MFD_PAGES array).
+   */
+  _drawActiveMfd(telemetry) {
+    const page = MFD_PAGES[this.mfdIndex];
+    if (page.id === 'gmeter') {
+      this._drawMfdGMeter(telemetry.latG || 0, telemetry.lonG || 0);
+      if (this.elMfdSub) {
+        this.elMfdSub.textContent = `${Math.hypot(telemetry.latG || 0, telemetry.lonG || 0).toFixed(2)} G`;
+      }
+    } else if (page.id === 'zoom_map') {
+      this._drawMfdZoomMap(telemetry.worldPos, telemetry.heading || 0);
+      if (this.elMfdSub) {
+        this.elMfdSub.textContent = this._getSurfaceLabel(telemetry.surfaceSample);
+      }
+    }
+  }
+
+  _drawMfdGMeter(latG, lonG) {
+    const ctx = this.mfdCtx;
+    const W = 144;
+    const H = 128;
+    const cx = W / 2;
+    const cy = H / 2;
+    const maxR = 52;
+
+    ctx.clearRect(0, 0, W, H);
+
     // Concentric rings (0.5G, 1.0G, 1.5G)
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
     ctx.lineWidth = 1;
     for (const frac of [0.33, 0.66, 1.0]) {
       ctx.beginPath();
@@ -483,24 +660,22 @@ export class HudController {
     ctx.lineTo(cx, cy + maxR);
     ctx.stroke();
 
-    // Live G dot (clamped to 1.8G display radius): braking (lonG < 0) moves UP, right turn (latG < 0) moves LEFT
+    // Live G vector
     const maxG = 1.8;
     const gx = Math.max(-1, Math.min(1, latG / maxG));
     const gy = Math.max(-1, Math.min(1, lonG / maxG));
     const px = cx + gx * maxR;
     const py = cy + gy * maxR;
 
-    // Subtle vector line
-    ctx.strokeStyle = 'rgba(230, 25, 46, 0.65)';
+    ctx.strokeStyle = 'rgba(255, 48, 71, 0.8)';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(cx, cy);
     ctx.lineTo(px, py);
     ctx.stroke();
 
-    // Glowing dot
     ctx.fillStyle = '#ff3047';
-    ctx.shadowColor = 'rgba(255, 48, 71, 0.9)';
+    ctx.shadowColor = 'rgba(255, 48, 71, 0.95)';
     ctx.shadowBlur = 8;
     ctx.beginPath();
     ctx.arc(px, py, 5, 0, Math.PI * 2);
@@ -513,118 +688,182 @@ export class HudController {
     ctx.fill();
   }
 
-  _drawBoostGauge(manifoldBar, maxBoostBar, turboType) {
-    const ctx = this.boostCtx;
-    const S = 124;
-    const cx = S / 2;
-    const cy = S / 2;
-    const R = 50;
+  /**
+   * Heading-up zoomed track radar centered on the player's car (transparent circular mask).
+   */
+  _drawMfdZoomMap(worldPos, heading) {
+    const ctx = this.mfdCtx;
+    const W = 144;
+    const H = 128;
+    const cx = W / 2;
+    const cy = H / 2 + 6;
+    const radius = 56;
 
-    ctx.clearRect(0, 0, S, S);
+    ctx.clearRect(0, 0, W, H);
+    if (!this.mapCache || !worldPos) return;
 
-    // Dial sweep from 135° (bottom-left) clockwise to 405° (bottom-right), total 270°
-    const startAng = Math.PI * 0.75;
-    const totalSweep = Math.PI * 1.5;
-    const minBar = -0.6;
-    const dialMaxBar = Math.max(1.0, Math.ceil((maxBoostBar + 0.15) * 2) / 2); // clean 0.5 bar dial ceiling
-    const barToAngle = (b) => {
-      const t = Math.max(0, Math.min(1, (b - minBar) / (dialMaxBar - minBar)));
-      return startAng + t * totalSweep;
+    const { pts, pitPts } = this.mapCache;
+    // Zoom scale: ~230m visible ahead/around
+    const zoomScale = 0.28;
+    const sinH = Math.sin(heading);
+    const cosH = Math.cos(heading);
+
+    // Transform world (x, z) -> car-local heading-up canvas (px, py)
+    // Vehicle forward is (+sinH, +cosH); Left is (+cosH, -sinH); Right is (-cosH, +sinH)
+    const toLocalPx = (x, z) => {
+      const dx = x - worldPos.x;
+      const dz = z - worldPos.z;
+      const forwardDist = dx * sinH + dz * cosH;
+      const rightDist = -dx * cosH + dz * sinH;
+      return [cx + rightDist * zoomScale, cy - forwardDist * zoomScale];
     };
 
-    const zeroAng = barToAngle(0);
-    const setMaxAng = barToAngle(maxBoostBar);
-    const curAng = barToAngle(manifoldBar);
+    ctx.save();
+    // Circular radar clip
+    ctx.beginPath();
+    ctx.arc(cx, cy - 6, radius, 0, Math.PI * 2);
+    ctx.clip();
 
-    // Outer background track arc
-    ctx.lineWidth = 7;
+    // Subtle radar ring outline
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(cx, cy - 6, radius - 1, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Pit lane
+    if (pitPts.length > 2) {
+      ctx.strokeStyle = 'rgba(255, 175, 45, 0.85)';
+      ctx.lineWidth = 2.4;
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      for (let i = 0; i < pitPts.length; i++) {
+        const [px, py] = toLocalPx(pitPts[i].x, pitPts[i].z);
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+
+    // Track ribbon (outer outline + inner crisp road line)
+    ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+    ctx.lineWidth = 4.2;
     ctx.beginPath();
-    ctx.arc(cx, cy, R, startAng, startAng + totalSweep);
-    ctx.stroke();
-
-    // Red high-boost warning zone arc near peak set boost
-    const redZoneStart = barToAngle(maxBoostBar * 0.80);
-    ctx.strokeStyle = 'rgba(255, 37, 59, 0.42)';
-    ctx.beginPath();
-    ctx.arc(cx, cy, R, redZoneStart, setMaxAng);
-    ctx.stroke();
-
-    // Active glowing boost/vacuum arc from 0.0 bar to current manifold pressure
-    ctx.lineWidth = 7;
-    if (manifoldBar >= 0) {
-      const ratio = maxBoostBar > 0 ? manifoldBar / maxBoostBar : 0;
-      ctx.strokeStyle = ratio > 0.85 ? '#ff3047' : ratio > 0.50 ? '#ffaa2b' : '#38d6ff';
-      ctx.shadowColor = ctx.strokeStyle;
-      ctx.shadowBlur = 8;
-      ctx.beginPath();
-      ctx.arc(cx, cy, R, zeroAng, curAng);
-      ctx.stroke();
-      ctx.shadowBlur = 0;
-    } else {
-      ctx.strokeStyle = 'rgba(110, 165, 235, 0.65)';
-      ctx.beginPath();
-      ctx.arc(cx, cy, R, curAng, zeroAng);
-      ctx.stroke();
+    for (let i = 0; i < pts.length; i++) {
+      const [px, py] = toLocalPx(pts[i].x, pts[i].z);
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
     }
-
-    // Tick marks (0, 0.5, 1.0, ... up to dialMaxBar)
-    ctx.lineCap = 'butt';
-    ctx.font = '700 8.5px Rajdhani, Inter, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const tickStep = dialMaxBar > 2.2 ? 1.0 : 0.5;
-    for (let b = 0; b <= dialMaxBar + 0.001; b += tickStep) {
-      const a = barToAngle(b);
-      const cosA = Math.cos(a);
-      const sinA = Math.sin(a);
-      ctx.strokeStyle = b >= maxBoostBar * 0.8 ? '#ff5566' : 'rgba(230, 240, 255, 0.75)';
-      ctx.lineWidth = b === 0 ? 2 : 1.2;
-      ctx.beginPath();
-      ctx.moveTo(cx + cosA * (R - 7), cy + sinA * (R - 7));
-      ctx.lineTo(cx + cosA * (R + 2), cy + sinA * (R + 2));
-      ctx.stroke();
-
-      const lx = cx + cosA * (R - 15);
-      const ly = cy + sinA * (R - 15);
-      ctx.fillStyle = b >= maxBoostBar * 0.8 ? '#ff6a78' : 'rgba(210, 226, 248, 0.78)';
-      ctx.fillText(b % 1 === 0 ? String(b) : b.toFixed(1), lx, ly);
-    }
-
-    // Sweeping needle
-    const cosN = Math.cos(curAng);
-    const sinN = Math.sin(curAng);
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 2;
-    ctx.shadowColor = 'rgba(255, 48, 71, 0.75)';
-    ctx.shadowBlur = 5;
-    ctx.beginPath();
-    ctx.moveTo(cx - cosN * 8, cy - sinN * 8);
-    ctx.lineTo(cx + cosN * (R - 4), cy + sinN * (R - 4));
+    ctx.closePath();
     ctx.stroke();
+
+    // Start/Finish marker
+    const [sx, sy] = toLocalPx(pts[0].x, pts[0].z);
+    ctx.fillStyle = '#38d6ff';
+    ctx.fillRect(sx - 3, sy - 3, 6, 6);
+
+    // Player directional arrow (always pointing UP)
+    ctx.fillStyle = '#ff253b';
+    ctx.shadowColor = 'rgba(255, 37, 59, 0.9)';
+    ctx.shadowBlur = 6;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 8);
+    ctx.lineTo(cx + 5.5, cy + 5);
+    ctx.lineTo(cx, cy + 2);
+    ctx.lineTo(cx - 5.5, cy + 5);
+    ctx.closePath();
+    ctx.fill();
     ctx.shadowBlur = 0;
 
-    // Center hub cap
-    ctx.fillStyle = '#e6192e';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  _getSurfaceLabel(surfaceSample) {
+    if (!surfaceSample) return 'ASPHALT';
+    if (surfaceSample.inPitBox) return 'PIT BOX';
+    if (surfaceSample.inPitLane) return 'PIT LANE';
+    if (surfaceSample.isBridge) return 'OVERPASS';
+    if (surfaceSample.surfaceType === 'grass') return 'OFF TRACK';
+    if (surfaceSample.surfaceType === 'curb') return 'CURB';
+    return 'ASPHALT';
+  }
+
+  _drawMiniMap(worldPos, surfaceSample) {
+    if (this.elSurfaceTag && surfaceSample) {
+      this.elSurfaceTag.className = 'gt-surface-tag';
+      const label = this._getSurfaceLabel(surfaceSample);
+      this.elSurfaceTag.textContent = label;
+      if (surfaceSample.inPitBox || surfaceSample.inPitLane) {
+        this.elSurfaceTag.classList.add('pit');
+      } else if (surfaceSample.isBridge) {
+        this.elSurfaceTag.classList.add('bridge');
+      } else if (surfaceSample.surfaceType === 'grass') {
+        this.elSurfaceTag.classList.add('offtrack');
+      }
+    }
+
+    if (!this.mapCache) return;
+    const { pts, pitPts, W, H, scale, ox, oz } = this.mapCache;
+    const ctx = this.mapCtx;
+    ctx.clearRect(0, 0, W, H);
+
+    // Un-mirrored projection: Three.js +X is Left, -X is Right, +Z is Forward (Up)
+    const toPx = (x, z) => [-x * scale + ox, H - (z * scale + oz)];
+
+    // Pit lane
+    if (pitPts.length > 2) {
+      ctx.strokeStyle = 'rgba(255, 170, 43, 0.85)';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      pitPts.forEach((p, idx) => {
+        const [px, py] = toPx(p.x, p.z);
+        if (idx === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.stroke();
+    }
+
+    // Full circuit track loop
+    const step = Math.max(1, Math.floor(pts.length / 260));
+    ctx.strokeStyle = 'rgba(240, 248, 255, 0.88)';
+    ctx.lineWidth = 2.8;
+    ctx.lineJoin = 'round';
     ctx.beginPath();
-    ctx.arc(cx, cy, 3.8, 0, Math.PI * 2);
-    ctx.fill();
+    for (let i = 0; i < pts.length; i += step) {
+      const [px, py] = toPx(pts[i].x, pts[i].z);
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.stroke();
 
-    // Header tag & live digital boost readout
-    ctx.fillStyle = 'rgba(180, 200, 228, 0.78)';
-    ctx.font = '700 8.5px Rajdhani, Inter, sans-serif';
-    ctx.fillText('BOOST', cx, cy - 16);
+    // Start/Finish tick
+    const [sx, sy] = toPx(pts[0].x, pts[0].z);
+    ctx.fillStyle = '#38d6ff';
+    ctx.fillRect(sx - 2.5, sy - 2.5, 5, 5);
 
-    const sign = manifoldBar > 0.005 ? '+' : '';
-    ctx.fillStyle = manifoldBar >= maxBoostBar * 0.85 ? '#ff5868' : manifoldBar > 0.05 ? '#ffffff' : '#94b8e6';
-    ctx.font = '700 15px Rajdhani, Inter, sans-serif';
-    ctx.fillText(`${sign}${manifoldBar.toFixed(2)}`, cx, cy + 20);
+    // Live player marker
+    if (worldPos) {
+      const [cx, cy] = toPx(worldPos.x, worldPos.z);
+      ctx.fillStyle = '#ff253b';
+      ctx.shadowColor = 'rgba(255, 37, 59, 0.95)';
+      ctx.shadowBlur = 7;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 4.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowBlur = 0;
 
-    const tbLabel = turboType === 'low' ? 'BAR · LOW' : turboType === 'high' ? 'BAR · HIGH' : 'BAR · MID';
-    ctx.fillStyle = 'rgba(170, 194, 224, 0.68)';
-    ctx.font = '700 8px Rajdhani, Inter, sans-serif';
-    ctx.fillText(tbLabel, cx, cy + 33);
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   _formatLapTime(seconds) {

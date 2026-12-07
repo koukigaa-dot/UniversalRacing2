@@ -374,10 +374,10 @@ export const TCS_LEVELS = [
 ];
 
 export const WEATHER_PRESETS = [
-  { id: 'sunny', name: '晴天 (DRY)', icon: '☀', surfaceMu: 1.0, wetness: 0.0, fogDensity: 0.0005, skyTop: 0x1d5ec4, skyBottom: 0x9bc7f5, ambient: 0.72 },
-  { id: 'cloudy', name: '曇天 (DRY)', icon: '☁', surfaceMu: 0.96, wetness: 0.05, fogDensity: 0.0011, skyTop: 0x4b5b70, skyBottom: 0x9aa6b5, ambient: 0.58 },
-  { id: 'light_rain', name: '小雨 (DAMP)', icon: '🌦', surfaceMu: 0.78, wetness: 0.48, fogDensity: 0.0018, skyTop: 0x323f52, skyBottom: 0x6f7c8c, ambient: 0.48 },
-  { id: 'heavy_rain', name: '雨天 (WET)', icon: '🌧', surfaceMu: 0.58, wetness: 0.92, fogDensity: 0.0028, skyTop: 0x1e2736, skyBottom: 0x4a5566, ambient: 0.38 },
+  { id: 'sunny', name: '晴天 (DRY)', icon: '☀', airTempC: 24, trackTempC: 35, surfaceMu: 1.0, wetness: 0.0, fogDensity: 0.0005, skyTop: 0x1d5ec4, skyBottom: 0x9bc7f5, ambient: 0.72 },
+  { id: 'cloudy', name: '曇天 (DRY)', icon: '☁', airTempC: 19, trackTempC: 24, surfaceMu: 0.96, wetness: 0.05, fogDensity: 0.0011, skyTop: 0x4b5b70, skyBottom: 0x9aa6b5, ambient: 0.58 },
+  { id: 'light_rain', name: '小雨 (DAMP)', icon: '🌦', airTempC: 16, trackTempC: 19, surfaceMu: 0.78, wetness: 0.48, fogDensity: 0.0018, skyTop: 0x323f52, skyBottom: 0x6f7c8c, ambient: 0.48 },
+  { id: 'heavy_rain', name: '雨天 (WET)', icon: '🌧', airTempC: 13, trackTempC: 15, surfaceMu: 0.58, wetness: 0.92, fogDensity: 0.0028, skyTop: 0x1e2736, skyBottom: 0x4a5566, ambient: 0.38 },
 ];
 
 // 24 Venues / 27 Layouts

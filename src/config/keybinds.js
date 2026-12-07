@@ -11,6 +11,8 @@ export const KEYBIND_ACTIONS = [
   { id: 'pause', label: 'ポーズ', sub: 'Pause Menu', hold: false, analog: false },
   { id: 'garage', label: 'ガレージ', sub: 'Open Garage (Instant Apply)', hold: false, analog: false },
   { id: 'camera', label: 'カメラ切替', sub: 'Switch Camera View', hold: false, analog: false },
+  { id: 'mfdPrev', label: 'MFD切替 (逆)', sub: 'Previous MFD Page', hold: false, analog: false },
+  { id: 'mfdNext', label: 'MFD切替 (順)', sub: 'Next MFD Page', hold: false, analog: false },
   { id: 'tcs', label: 'TCS切替', sub: 'Cycle Traction Control (0-5)', hold: false, analog: false },
   { id: 'respawn', label: '即時リスポーン', sub: 'Instant Respawn (Before Final Corner)', hold: false, analog: false },
 ];
@@ -28,6 +30,8 @@ export const DEFAULT_KEYBINDS = {
   pause: { code: 'Backspace', key: 'Backspace', label: 'BACKSPACE' },
   garage: { code: 'KeyG', key: 'g', label: 'G' },
   camera: { code: 'KeyC', key: 'c', label: 'C' },
+  mfdPrev: { code: 'KeyQ', key: 'q', label: 'Q' },
+  mfdNext: { code: 'KeyW', key: 'w', label: 'W' },
   tcs: { code: 'KeyT', key: 't', label: 'T' },
   respawn: { code: 'KeyR', key: 'r', label: 'R' },
 };
@@ -77,6 +81,8 @@ export const DEFAULT_GAMEPAD_BINDS = {
   pause: { type: 'button', index: 9, label: formatGamepadButton(9) },
   garage: { type: 'button', index: 2, label: formatGamepadButton(2) },
   camera: { type: 'button', index: 3, label: formatGamepadButton(3) },
+  mfdPrev: { type: 'button', index: 14, label: formatGamepadButton(14) },
+  mfdNext: { type: 'button', index: 15, label: formatGamepadButton(15) },
   tcs: { type: 'button', index: 12, label: formatGamepadButton(12) },
   respawn: { type: 'button', index: 8, label: formatGamepadButton(8) },
 };

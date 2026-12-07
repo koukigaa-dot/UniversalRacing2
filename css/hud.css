@@ -1,4 +1,4 @@
-/* ==================== GRAN TURISMO STYLE DRIVING HUD ==================== */
+/* ==================== TRANSPARENT MOTORSPORT DRIVING HUD ==================== */
 .hud-overlay {
   position: fixed;
   inset: 0;
@@ -7,10 +7,10 @@
   font-family: var(--font-display);
 }
 
-/* Top Telemetry Strip */
+/* Top Bar: Left = Circuit Condition, Center = Current Time, Right = Full Map */
 .gt-hud-top {
   position: absolute;
-  top: 16px;
+  top: 14px;
   left: 20px;
   right: 20px;
   display: grid;
@@ -22,259 +22,239 @@
 .gt-top-left {
   display: flex;
   flex-direction: column;
-  gap: 5px;
   align-items: flex-start;
+  background: transparent;
 }
 
-.gt-track-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 14px;
-  background: rgba(9, 13, 21, 0.74);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-left: 3px solid var(--gt-red);
-  backdrop-filter: blur(8px);
+.gt-condition-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: transparent;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.9), 0 0 2px rgba(0, 0, 0, 0.95);
 }
 
-.gt-track-name {
-  font-size: 0.95rem;
+.gt-cond-weather {
+  font-size: 0.96rem;
   font-weight: 700;
   letter-spacing: 0.08em;
+  color: #f4f8ff;
 }
 
-.gt-weather-pill {
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: var(--gt-cyan);
-  padding-left: 8px;
-  border-left: 1px solid rgba(255, 255, 255, 0.2);
+.gt-cond-metrics {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #d7e8ff;
+  font-variant-numeric: tabular-nums;
 }
 
-.gt-machine-badge {
-  padding: 3px 10px;
-  font-size: 0.76rem;
-  letter-spacing: 0.1em;
-  color: var(--text-secondary);
-  background: rgba(9, 13, 21, 0.62);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+.gt-cond-sep {
+  color: rgba(255, 255, 255, 0.45);
 }
 
-/* Top Center Lap Timer (GT7 inspired) */
+/* Top Center: Current Time (Transparent) */
 .gt-top-center {
   display: flex;
   justify-content: center;
 }
 
 .gt-timer-panel {
-  min-width: 224px;
-  padding: 6px 18px 7px;
-  background: linear-gradient(180deg, rgba(10, 14, 22, 0.82), rgba(10, 14, 22, 0.62));
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  border-top: 2px solid rgba(255, 255, 255, 0.7);
-  backdrop-filter: blur(8px);
+  background: transparent;
   text-align: center;
 }
 
-.gt-timer-main {
-  display: flex;
-  align-items: baseline;
-  justify-content: center;
-  gap: 10px;
-}
-
-.gt-timer-label {
-  font-size: 0.72rem;
-  letter-spacing: 0.16em;
-  color: var(--text-secondary);
-}
-
 .gt-timer-value {
-  font-size: 1.65rem;
+  font-size: 2.05rem;
   font-weight: 700;
-  letter-spacing: 0.04em;
+  line-height: 1;
+  letter-spacing: 0.05em;
+  color: #ffffff;
   font-variant-numeric: tabular-nums;
-  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.6);
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.92), 0 0 3px rgba(0, 0, 0, 0.95);
 }
 
-.gt-timer-sub-row {
-  display: flex;
-  justify-content: space-between;
-  font-size: 0.76rem;
-  letter-spacing: 0.08em;
-  color: var(--text-secondary);
-  margin-top: 2px;
-  padding-top: 3px;
-  border-top: 1px solid rgba(255, 255, 255, 0.12);
-}
-
-.gt-timer-sub-row strong {
-  color: #fff;
-  font-variant-numeric: tabular-nums;
-}
-
-/* Top Right Key Hints */
+/* Top Right: Full Circuit Map (Transparent) */
 .gt-top-right {
   display: flex;
   justify-content: flex-end;
 }
 
-.gt-hint-bar {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 12px;
-  background: rgba(9, 13, 21, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  backdrop-filter: blur(8px);
-}
-
-.gt-audio-btn {
-  pointer-events: auto;
-  padding: 2px 9px;
-  font-family: var(--font-display);
-  font-size: 0.76rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  color: var(--gt-cyan);
-  background: rgba(56, 214, 255, 0.14);
-  border: 1px solid rgba(56, 214, 255, 0.4);
-  border-radius: 3px;
-  cursor: pointer;
-}
-
-.gt-audio-btn.muted {
-  color: var(--text-muted);
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(255, 255, 255, 0.16);
-}
-
-.gt-key-hint {
-  font-size: 0.78rem;
-  letter-spacing: 0.08em;
-  color: var(--text-secondary);
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.gt-key-hint kbd {
-  font-family: var(--font-display);
-  font-size: 0.75rem;
-  font-weight: 700;
-  color: #fff;
-  padding: 1px 6px;
-  background: rgba(255, 255, 255, 0.14);
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  border-radius: 3px;
-}
-
-/* ==================== BOTTOM LEFT: GT TIRE & FUEL MONITOR ==================== */
-.gt-hud-bottom-left {
-  position: absolute;
-  left: 24px;
-  bottom: 22px;
+.gt-minimap-panel {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  align-items: flex-end;
+  gap: 2px;
+  background: transparent;
 }
 
-.gt-tire-panel {
-  width: 152px;
-  padding: 10px 12px;
-  background: rgba(8, 12, 20, 0.74);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  backdrop-filter: blur(10px);
+#gt-minimap-canvas {
+  display: block;
+  width: 168px;
+  height: 132px;
+  background: transparent;
+  filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.85));
 }
 
-.gt-tire-header {
+.gt-surface-tag {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: rgba(235, 245, 255, 0.88);
+  background: transparent;
+  text-shadow: 0 1px 5px rgba(0, 0, 0, 0.95);
+}
+
+.gt-surface-tag.pit {
+  color: #ffcf4d;
+}
+
+.gt-surface-tag.bridge {
+  color: #6ce3ff;
+}
+
+.gt-surface-tag.offtrack {
+  color: #ff6e7e;
+}
+
+/* ==================== MID RIGHT: SESSION LAP TIMES ==================== */
+.gt-hud-mid-right {
+  position: absolute;
+  right: 20px;
+  top: 50%;
+  transform: translateY(-50%);
   display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 8px;
+  flex-direction: column;
+  align-items: flex-end;
 }
 
-.gt-panel-tag {
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.16em;
-  color: var(--text-secondary);
-}
-
-.gt-compound-badge {
-  font-size: 0.78rem;
-  font-weight: 700;
-  padding: 1px 7px;
-  border-radius: 2px;
-  background: var(--gt-red);
-  color: #fff;
-  letter-spacing: 0.08em;
-}
-
-.gt-tire-chassis {
+.gt-lap-list {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 152px;
+  max-height: 260px;
+  overflow: hidden;
 }
 
-.gt-tire-row {
+.gt-lap-row {
+  display: grid;
+  grid-template-columns: 28px 10px 1fr;
+  align-items: center;
+  padding: 4px 10px;
+  background: rgba(74, 80, 92, 0.58);
+  border-radius: 3px;
+  color: #f4f7fc;
+  font-size: 0.88rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.75);
+}
+
+.gt-lap-row.fastest {
+  background: rgba(146, 52, 234, 0.66);
+  color: #ffffff;
+}
+
+.gt-lap-num {
+  text-align: right;
+  color: rgba(235, 242, 255, 0.9);
+}
+
+.gt-lap-sep {
+  text-align: center;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.gt-lap-time {
+  text-align: right;
+}
+
+/* ==================== BOTTOM CENTER: TRANSPARENT COCKPIT CLUSTER ==================== */
+.gt-hud-bottom-center {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  background: transparent;
+}
+
+.gt-cockpit-cluster {
   display: flex;
-  justify-content: space-between;
-  padding: 0 8px;
+  align-items: flex-end;
+  gap: 10px;
+  background: transparent;
 }
 
-.gt-chassis-spine {
-  height: 20px;
+/* Compact 4-Wheel Tire Condition (Immediately Left of Speedometer) */
+.gt-tire-compact {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding-bottom: 10px;
+  background: transparent;
+}
+
+.gt-tire-compact-top {
   display: flex;
   align-items: center;
-  justify-content: center;
-  position: relative;
+  gap: 5px;
+  text-shadow: 0 1px 5px rgba(0, 0, 0, 0.95);
 }
 
-.gt-chassis-spine::before {
-  content: '';
-  position: absolute;
-  left: 26px;
-  right: 26px;
-  height: 1px;
-  background: rgba(255, 255, 255, 0.2);
-}
-
-.gt-chassis-spine span {
-  position: relative;
+.gt-compound-badge {
   font-size: 0.72rem;
   font-weight: 700;
-  letter-spacing: 0.12em;
-  padding: 0 6px;
-  background: #0b1019;
-  color: var(--text-secondary);
+  letter-spacing: 0.08em;
+  color: #ff4d5e;
+  background: transparent;
+}
+
+.gt-drive-mini {
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: rgba(226, 238, 255, 0.85);
+}
+
+.gt-tire-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px 10px;
 }
 
 .gt-tire-unit {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
 }
 
 .gt-tire-temp {
-  font-size: 0.74rem;
+  font-size: 0.64rem;
   font-weight: 700;
+  line-height: 1;
   font-variant-numeric: tabular-nums;
-  color: #d7e4f8;
+  color: #eef6ff;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95);
 }
 
 .gt-tire-box {
-  width: 24px;
-  height: 40px;
-  border-radius: 4px;
-  border: 2px solid rgba(255, 255, 255, 0.75);
-  background: rgba(0, 0, 0, 0.55);
+  width: 16px;
+  height: 26px;
+  border-radius: 3px;
+  border: 1.5px solid rgba(255, 255, 255, 0.82);
+  background: transparent;
   overflow: hidden;
   display: flex;
   align-items: flex-end;
-  box-shadow: 0 0 8px rgba(56, 214, 255, 0.25);
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.85));
+  transition: border-color 0.2s ease;
 }
 
 .gt-tire-wear-fill {
@@ -283,200 +263,68 @@
   transition: height 0.15s linear, background 0.2s ease;
 }
 
-.gt-tire-pos {
-  font-size: 0.64rem;
-  color: var(--text-muted);
-  letter-spacing: 0.1em;
-}
-
-/* Fuel Gauge Panel (GT Style) */
-.gt-fuel-panel {
-  width: 152px;
-  padding: 8px 12px 9px;
-  background: rgba(8, 12, 20, 0.74);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  backdrop-filter: blur(10px);
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
-}
-
-.gt-fuel-panel.low {
-  border-color: rgba(255, 170, 43, 0.7);
-  box-shadow: 0 0 12px rgba(255, 170, 43, 0.25);
-}
-
-.gt-fuel-panel.critical {
-  border-color: rgba(255, 37, 59, 0.9);
-  box-shadow: 0 0 14px rgba(255, 37, 59, 0.45);
-  animation: gt-fuel-pulse 0.8s ease-in-out infinite;
-}
-
-@keyframes gt-fuel-pulse {
-  0%, 100% { box-shadow: 0 0 8px rgba(255, 37, 59, 0.3); }
-  50% { box-shadow: 0 0 18px rgba(255, 37, 59, 0.75); }
-}
-
-.gt-fuel-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 6px;
-}
-
-.gt-fuel-pct {
-  font-size: 0.86rem;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  color: #e8f4ff;
-}
-
-.gt-fuel-panel.low .gt-fuel-pct {
-  color: #ffbc38;
-}
-
-.gt-fuel-panel.critical .gt-fuel-pct {
-  color: #ff4a5c;
-}
-
-.gt-fuel-bar-track {
-  position: relative;
-  width: 100%;
-  height: 10px;
-  background: rgba(255, 255, 255, 0.1);
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  border-radius: 2px;
-  overflow: hidden;
-}
-
-.gt-fuel-bar-fill {
-  height: 100%;
-  width: 100%;
-  background: linear-gradient(90deg, #1ea7ff, #e8f8ff);
-  box-shadow: 0 0 8px rgba(56, 214, 255, 0.5);
-  transition: width 0.12s linear, background 0.2s ease;
-}
-
-.gt-fuel-panel.low .gt-fuel-bar-fill {
-  background: linear-gradient(90deg, #e07a00, #ffcf4d);
-  box-shadow: 0 0 8px rgba(255, 170, 43, 0.6);
-}
-
-.gt-fuel-panel.critical .gt-fuel-bar-fill {
-  background: linear-gradient(90deg, #b80f22, #ff384c);
-  box-shadow: 0 0 10px rgba(255, 40, 60, 0.75);
-}
-
-.gt-fuel-ticks {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  justify-content: space-evenly;
-  pointer-events: none;
-}
-
-.gt-fuel-ticks span {
-  width: 1px;
-  height: 100%;
-  background: rgba(7, 10, 17, 0.65);
-}
-
-.gt-fuel-meta {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-top: 5px;
-  font-size: 0.7rem;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  color: var(--text-secondary);
-  font-variant-numeric: tabular-nums;
-}
-
-.gt-fuel-status {
-  color: var(--text-muted);
-  font-weight: 700;
-}
-
-.gt-fuel-panel.low .gt-fuel-status {
-  color: #ffbc38;
-}
-
-.gt-fuel-panel.critical .gt-fuel-status {
-  color: #ff4a5c;
-}
-
-/* ==================== BOTTOM CENTER: GRAN TURISMO CLUSTER ==================== */
-.gt-hud-bottom-center {
-  position: absolute;
-  left: 50%;
-  bottom: 16px;
-  transform: translateX(-50%);
-  display: flex;
-  align-items: flex-end;
-  gap: 12px;
-}
-
-/* Turbo Boost Pressure Gauge (GT Circular Dial) */
-.gt-boost-panel {
-  width: 134px;
-  height: 134px;
-  padding: 5px;
-  background: radial-gradient(circle at 50% 48%, rgba(16, 24, 38, 0.88) 0%, rgba(7, 10, 17, 0.92) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  border-bottom: 2px solid rgba(56, 214, 255, 0.55);
-  border-radius: 50%;
-  backdrop-filter: blur(10px);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+/* Circular Analog Speedometer (w/ Fuel) & Tachometer (w/ Boost) */
+.gt-dial-wrap {
+  width: 188px;
+  height: 188px;
   display: flex;
   align-items: center;
   justify-content: center;
+  background: transparent;
 }
 
-.gt-boost-panel.hidden {
-  display: none;
-}
-
-#gt-boost-canvas {
+#gt-speed-canvas,
+#gt-tacho-canvas {
   display: block;
-  width: 124px;
-  height: 124px;
+  width: 188px;
+  height: 188px;
+  background: transparent;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.85));
 }
 
-.gt-cluster {
-  position: relative;
-  width: 540px;
-  padding: 8px 14px 10px;
-  background: linear-gradient(180deg, rgba(8, 12, 20, 0.58) 0%, rgba(7, 10, 17, 0.86) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  border-bottom: 2px solid rgba(255, 255, 255, 0.45);
-  border-radius: 14px 14px 6px 6px;
-  backdrop-filter: blur(10px);
-  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
+/* Center Stack: Shift Indicator + Digital Speed/Gear + Switchable MFD */
+.gt-center-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 158px;
+  background: transparent;
 }
 
-/* Shift light bar */
+.gt-center-top {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  background: transparent;
+}
+
+/* Shift Indicator LED Strip */
 .gt-shift-lights {
   display: flex;
   justify-content: center;
-  gap: 5px;
-  margin-bottom: 2px;
+  gap: 3px;
 }
 
 .shift-led {
-  width: 22px;
+  width: 12px;
   height: 4px;
   border-radius: 2px;
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.2);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.75);
   transition: background 0.05s linear, box-shadow 0.05s linear;
 }
 
 .shift-led.on-cyan {
   background: #38d6ff;
-  box-shadow: 0 0 8px rgba(56, 214, 255, 0.85);
+  box-shadow: 0 0 8px rgba(56, 214, 255, 0.9);
 }
 
 .shift-led.on-amber {
   background: #ffaa2b;
-  box-shadow: 0 0 8px rgba(255, 170, 43, 0.85);
+  box-shadow: 0 0 8px rgba(255, 170, 43, 0.9);
 }
 
 .shift-led.on-red {
@@ -489,322 +337,169 @@
   box-shadow: 0 0 14px #ff253b;
 }
 
-#gt-tacho-canvas {
-  display: block;
-  width: 512px;
-  height: 112px;
-  margin: 0 auto;
-}
-
-/* Readouts row overlaid neatly beneath tachometer sweep */
-.gt-cluster-readouts {
-  margin-top: -40px;
-  position: relative;
-  z-index: 2;
-  display: grid;
-  grid-template-columns: 32px 1fr 78px 1.25fr 32px;
-  align-items: end;
-  gap: 10px;
-  padding: 0 8px;
-}
-
-/* Brake & Throttle Vertical Bars (Signature GT look) */
-.gt-pedal-col {
+.gt-digital-row {
   display: flex;
-  flex-direction: column;
-  align-items: center;
+  align-items: baseline;
+  justify-content: center;
+  gap: 10px;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.92), 0 0 2px rgba(0, 0, 0, 0.95);
+}
+
+.gt-speed-digital {
+  display: flex;
+  align-items: baseline;
   gap: 3px;
 }
 
-.gt-pedal-track {
-  width: 11px;
-  height: 66px;
-  background: rgba(255, 255, 255, 0.1);
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  border-radius: 2px;
-  display: flex;
-  align-items: flex-end;
-  overflow: hidden;
-}
-
-.gt-pedal-fill {
-  width: 100%;
-  height: 0%;
-  transition: height 0.04s linear;
-}
-
-.gt-pedal-track.brake .gt-pedal-fill {
-  background: linear-gradient(0deg, #b80f22, #ff384c);
-  box-shadow: 0 0 10px rgba(255, 40, 60, 0.7);
-}
-
-.gt-pedal-track.throttle .gt-pedal-fill {
-  background: linear-gradient(0deg, #1b96ff, #e8f8ff);
-  box-shadow: 0 0 10px rgba(80, 210, 255, 0.7);
-}
-
-.gt-pedal-lbl {
-  font-size: 0.64rem;
+.gt-speed-num {
+  font-size: 2.05rem;
   font-weight: 700;
-  letter-spacing: 0.1em;
-  color: var(--text-muted);
+  line-height: 0.95;
+  font-variant-numeric: tabular-nums;
+  color: #ffffff;
 }
 
-/* Power / RPM Block */
-.gt-power-block {
-  text-align: right;
-  padding-bottom: 4px;
+.gt-speed-unit {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: rgba(220, 234, 252, 0.85);
 }
 
-.gt-metric-line {
+.gt-gear-digital {
   display: flex;
   align-items: baseline;
-  justify-content: flex-end;
   gap: 4px;
 }
 
-.gt-metric-num {
-  font-size: 1.55rem;
-  font-weight: 700;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-  color: #e8f4ff;
-}
-
-.gt-metric-unit {
-  font-size: 0.78rem;
-  font-weight: 700;
-  color: var(--gt-cyan);
-}
-
-.gt-metric-sub {
-  font-size: 0.82rem;
-  color: var(--text-secondary);
-  font-variant-numeric: tabular-nums;
-}
-
-/* Gear Box */
-.gt-gear-block {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.26);
-  border-radius: 6px;
-  padding: 2px 0 4px;
-  position: relative;
-}
-
 .gt-gear-num {
-  font-size: 2.75rem;
+  font-size: 2.05rem;
   font-weight: 700;
-  line-height: 1;
-  color: #fff;
-  text-shadow: 0 0 16px rgba(255, 255, 255, 0.35);
+  line-height: 0.95;
+  color: #38d6ff;
 }
 
 .gt-gear-num.redline {
   color: #ff3047;
-  text-shadow: 0 0 18px rgba(255, 48, 71, 0.8);
+  text-shadow: 0 0 14px rgba(255, 48, 71, 0.9);
 }
 
 .gt-shift-mode-tag {
-  font-size: 0.64rem;
+  font-size: 0.62rem;
   font-weight: 700;
-  letter-spacing: 0.08em;
-  white-space: nowrap;
-  color: var(--gt-amber);
+  letter-spacing: 0.06em;
+  color: #ffbe42;
 }
 
-/* Speed Block */
-.gt-speed-block {
+/* Switchable MFD (Transparent) */
+.gt-mfd-box {
   display: flex;
-  align-items: baseline;
-  gap: 6px;
-  padding-bottom: 2px;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  background: transparent;
 }
 
-.gt-speed-num {
-  font-size: 3.1rem;
-  font-weight: 700;
-  line-height: 0.92;
-  letter-spacing: -0.01em;
-  font-variant-numeric: tabular-nums;
-  color: #ffffff;
-  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.65);
-}
-
-.gt-speed-unit {
-  font-size: 0.86rem;
-  font-weight: 600;
-  color: var(--text-secondary);
-}
-
-/* Bottom steering & handbrake strip */
-.gt-steer-strip {
-  margin-top: 8px;
-  padding-top: 6px;
-  border-top: 1px solid rgba(255, 255, 255, 0.12);
+.gt-mfd-header {
+  width: 100%;
   display: flex;
   align-items: center;
-  gap: 12px;
+  justify-content: space-between;
+  padding: 0 4px;
+  text-shadow: 0 1px 5px rgba(0, 0, 0, 0.95);
+}
+
+.gt-mfd-key {
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: rgba(235, 245, 255, 0.92);
+  padding: 0 5px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-radius: 3px;
+  background: transparent;
+}
+
+.gt-mfd-title {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: #ffffff;
+}
+
+#gt-mfd-canvas {
+  display: block;
+  width: 144px;
+  height: 128px;
+  background: transparent;
+  filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.85));
+}
+
+.gt-mfd-footer {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 6px;
+  text-shadow: 0 1px 5px rgba(0, 0, 0, 0.95);
+}
+
+.gt-mfd-sub {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #e4f0ff;
+  font-variant-numeric: tabular-nums;
+}
+
+.gt-mfd-dots {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.gt-mfd-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.32);
+}
+
+.gt-mfd-dot.active {
+  background: #38d6ff;
+  box-shadow: 0 0 6px rgba(56, 214, 255, 0.9);
+}
+
+/* Minimal Transparent Assist Lamps */
+.gt-assist-strip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: transparent;
 }
 
 .gt-lamp {
-  font-size: 0.72rem;
+  font-size: 0.64rem;
   font-weight: 700;
   letter-spacing: 0.1em;
-  padding: 1px 7px;
-  border-radius: 2px;
-  color: rgba(255, 255, 255, 0.25);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.32);
+  background: transparent;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
 }
 
 .gt-lamp.active {
-  color: #fff;
-  background: var(--gt-red);
-  border-color: #ff5c6d;
-  box-shadow: 0 0 10px var(--gt-red-glow);
-}
-
-.gt-lamp-tcs {
-  min-width: 52px;
-  text-align: center;
-  transition: background 0.08s linear, color 0.08s linear, border-color 0.08s linear, box-shadow 0.08s linear;
+  color: #ff384c;
+  text-shadow: 0 0 8px rgba(255, 56, 76, 0.95);
 }
 
 .gt-lamp-tcs.armed {
-  color: #d7ecff;
-  background: rgba(56, 214, 255, 0.12);
-  border-color: rgba(56, 214, 255, 0.42);
+  color: #7ee4ff;
 }
 
 .gt-lamp-tcs.intervening {
-  color: #0b1019;
-  background: #ffaa2b;
-  border-color: #ffe08a;
-  box-shadow: 0 0 12px rgba(255, 170, 43, 0.9);
-}
-
-.gt-steer-track {
-  flex: 1;
-  height: 6px;
-  background: rgba(255, 255, 255, 0.1);
-  border-radius: 3px;
-  position: relative;
-}
-
-.gt-steer-center-mark {
-  position: absolute;
-  left: 50%;
-  top: -2px;
-  bottom: -2px;
-  width: 2px;
-  transform: translateX(-50%);
-  background: rgba(255, 255, 255, 0.35);
-}
-
-.gt-steer-dot {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 14px;
-  height: 8px;
-  border-radius: 3px;
-  transform: translate(-50%, -50%);
-  background: var(--gt-red);
-  box-shadow: 0 0 8px var(--gt-red-glow);
-}
-
-.gt-df-tag {
-  font-size: 0.74rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  color: var(--text-secondary);
-  min-width: 64px;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-/* ==================== BOTTOM RIGHT: MINI-MAP & GT G-METER ==================== */
-.gt-hud-bottom-right {
-  position: absolute;
-  right: 24px;
-  bottom: 22px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 8px;
-}
-
-.gt-minimap-panel {
-  padding: 8px 10px 6px;
-  background: rgba(8, 12, 20, 0.74);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  backdrop-filter: blur(10px);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.gt-minimap-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-}
-
-.gt-surface-tag {
-  font-size: 0.68rem;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  padding: 1px 6px;
-  border-radius: 2px;
-  background: rgba(255, 255, 255, 0.12);
-  color: #d7e4f8;
-}
-
-.gt-surface-tag.pit {
-  background: rgba(255, 191, 36, 0.25);
-  color: #ffcf4d;
-  border: 1px solid rgba(255, 191, 36, 0.6);
-}
-
-.gt-surface-tag.bridge {
-  background: rgba(56, 214, 255, 0.24);
-  color: #6ce3ff;
-  border: 1px solid rgba(56, 214, 255, 0.6);
-}
-
-.gt-surface-tag.offtrack {
-  background: rgba(230, 25, 46, 0.28);
-  color: #ff6e7e;
-}
-
-#gt-minimap-canvas {
-  display: block;
-  width: 150px;
-  height: 120px;
-}
-
-.gt-gmeter-panel {
-  padding: 8px;
-  background: rgba(8, 12, 20, 0.74);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  backdrop-filter: blur(10px);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-}
-
-.gt-gmeter-footer {
-  font-size: 0.76rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  color: var(--text-secondary);
-  font-variant-numeric: tabular-nums;
+  color: #ffbe3b;
+  text-shadow: 0 0 10px rgba(255, 190, 59, 0.95);
 }
 
 @media (max-width: 1024px) {
@@ -812,33 +507,19 @@
     transform: translateX(-50%) scale(0.84);
     transform-origin: bottom center;
   }
-  .gt-hud-bottom-left {
-    transform: scale(0.88);
-    transform-origin: bottom left;
-  }
-  .gt-hud-bottom-right {
-    transform: scale(0.85);
-    transform-origin: bottom right;
-  }
 }
 
 @media (max-width: 768px) {
   .gt-hud-bottom-center {
-    transform: translateX(-50%) scale(0.62);
+    transform: translateX(-50%) scale(0.64);
     bottom: 6px;
   }
-  .gt-hud-bottom-left {
-    transform: scale(0.68);
-    left: 10px;
-    bottom: 8px;
+  #gt-minimap-canvas {
+    width: 126px;
+    height: 98px;
   }
-  .gt-hud-bottom-right {
-    transform: scale(0.66);
+  .gt-hud-mid-right {
     right: 10px;
-    bottom: 8px;
-  }
-  .gt-hint-bar {
-    display: none;
   }
 }
 
@@ -850,62 +531,33 @@
     right: max(10px, env(safe-area-inset-right));
   }
 
-  .gt-circuit-tag {
-    padding: 4px 10px;
+  .gt-cond-weather {
+    font-size: 0.74rem;
   }
 
-  .gt-circuit-name {
-    font-size: 0.78rem;
-  }
-
-  .gt-weather-badge,
-  .gt-machine-badge {
+  .gt-cond-metrics {
     font-size: 0.64rem;
   }
 
-  .gt-timer-panel {
-    padding: 4px 12px;
-  }
-
   .gt-timer-value {
-    font-size: 1.15rem;
+    font-size: 1.35rem;
   }
 
-  .gt-timer-sub-row {
-    font-size: 0.66rem;
-    gap: 10px;
+  #gt-minimap-canvas {
+    width: 106px;
+    height: 82px;
   }
 
-  .gt-hint-bar {
-    display: none;
-  }
-
-  /* Move Tire & Fuel panel to UPPER-LEFT so left-thumb steering/shift buttons have 100% clear space */
-  .gt-hud-bottom-left {
-    top: calc(max(6px, env(safe-area-inset-top)) + 48px);
-    bottom: auto;
-    left: max(8px, env(safe-area-inset-left));
-    transform: scale(0.64);
-    transform-origin: top left;
-    gap: 6px;
-  }
-
-  /* Move Mini-Map & G-Meter to UPPER-RIGHT so right-thumb GAS/BRK/HB pedals have 100% clear space */
-  .gt-hud-bottom-right {
-    top: calc(max(6px, env(safe-area-inset-top)) + 42px);
-    bottom: auto;
+  .gt-hud-mid-right {
     right: max(8px, env(safe-area-inset-right));
-    flex-direction: row;
-    align-items: flex-start;
-    transform: scale(0.62);
-    transform-origin: top right;
-    gap: 6px;
+    top: 46%;
+    transform: translateY(-50%) scale(0.8);
+    transform-origin: right center;
   }
 
-  /* Compact GT Instrument Cluster (+ Boost Gauge) nestled cleanly between left & right thumbs */
   .gt-hud-bottom-center {
     bottom: max(4px, env(safe-area-inset-bottom));
-    transform: translateX(-50%) scale(0.58);
+    transform: translateX(-50%) scale(0.56);
     transform-origin: bottom center;
   }
 
