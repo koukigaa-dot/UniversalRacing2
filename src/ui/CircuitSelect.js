@@ -52,11 +52,36 @@ export class CircuitSelect {
     this.elCategoryTabs = document.getElementById('ranking-category-tabs');
     this.elCategoryList = document.getElementById('ranking-category-list');
 
+    this.rightRibbonEl = document.getElementById('circuit-right-ribbon');
+    this.tabOverviewEl = document.getElementById('circuit-tab-overview');
+    this.tabRankingEl = document.getElementById('circuit-tab-ranking');
+    this.rankingRibbonEl = document.getElementById('circuit-ranking-ribbon');
+    this.rankingOverallPaneEl = document.getElementById('ranking-pane-overall');
+    this.rankingCategoryPaneEl = document.getElementById('ranking-pane-category');
+
+    this.activeRightTab = 'overview';
+    this.activeRankingTab = 'overall';
     this.selectedRankingCategoryId = this.state.carSetup.categoryId;
 
     document.getElementById('btn-circuit-back').addEventListener('click', () => this.callbacks.onBack());
     document.getElementById('btn-circuit-garage').addEventListener('click', () => this.callbacks.onOpenGarage());
     document.getElementById('btn-circuit-launch').addEventListener('click', () => this.callbacks.onLaunch());
+
+    if (this.rightRibbonEl) {
+      this.rightRibbonEl.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-right-tab]');
+        if (!btn) return;
+        this._setRightTab(btn.dataset.rightTab);
+      });
+    }
+
+    if (this.rankingRibbonEl) {
+      this.rankingRibbonEl.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-rank-tab]');
+        if (!btn) return;
+        this._setRankingTab(btn.dataset.rankTab);
+      });
+    }
 
     this.state.on('setupChanged', (setup) => {
       this.selectedRankingCategoryId = setup.categoryId;
@@ -66,7 +91,35 @@ export class CircuitSelect {
 
     this._renderCircuitList();
     this._renderWeatherButtons();
+    this._setRightTab('overview');
+    this._setRankingTab('overall');
     this.syncDetails();
+  }
+
+  _setRightTab(tabId) {
+    this.activeRightTab = tabId === 'ranking' ? 'ranking' : 'overview';
+    if (this.tabOverviewEl) this.tabOverviewEl.classList.toggle('hidden', this.activeRightTab !== 'overview');
+    if (this.tabRankingEl) this.tabRankingEl.classList.toggle('hidden', this.activeRightTab !== 'ranking');
+    if (this.rightRibbonEl) {
+      for (const btn of this.rightRibbonEl.querySelectorAll('[data-right-tab]')) {
+        btn.classList.toggle('active', btn.dataset.rightTab === this.activeRightTab);
+      }
+    }
+  }
+
+  _setRankingTab(tabId) {
+    this.activeRankingTab = tabId === 'category' ? 'category' : 'overall';
+    if (this.rankingOverallPaneEl) {
+      this.rankingOverallPaneEl.classList.toggle('hidden', this.activeRankingTab !== 'overall');
+    }
+    if (this.rankingCategoryPaneEl) {
+      this.rankingCategoryPaneEl.classList.toggle('hidden', this.activeRankingTab !== 'category');
+    }
+    if (this.rankingRibbonEl) {
+      for (const btn of this.rankingRibbonEl.querySelectorAll('[data-rank-tab]')) {
+        btn.classList.toggle('active', btn.dataset.rankTab === this.activeRankingTab);
+      }
+    }
   }
 
   _renderCircuitList() {

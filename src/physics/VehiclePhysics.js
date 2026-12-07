@@ -3,6 +3,7 @@ import {
   ENGINE_LAYOUTS,
   getCategoryById,
   getEngineById,
+  getTransmissionById,
   getWeatherById,
 } from '../config/defaults.js';
 import { EngineModel } from './EngineModel.js';
@@ -708,9 +709,23 @@ export class VehiclePhysics {
       maxSlipUtil = Math.max(maxSlipUtil, this.tires.state[k].gripUtilization);
     }
 
+    // Compute theoretical top speed from current gear ratios, final drive, rev limit & wheel radius
+    const txType = this.setup.transmissionType || 'SCT';
+    let topGearRatio = 0.85;
+    if (txType === 'CVT') {
+      topGearRatio = getTransmissionById('CVT').minRatio || 0.58;
+    } else if (Array.isArray(this.setup.gearRatios) && this.setup.gearRatios.length > 0) {
+      const activeRatios = this.setup.gearRatios.slice(0, Math.max(1, this.setup.gearCount || this.setup.gearRatios.length));
+      topGearRatio = Math.max(0.2, Math.min(...activeRatios));
+    }
+    const finalDrive = Math.max(0.5, this.setup.finalDrive || 3.8);
+    const theoreticalTopKmh =
+      ((this.setup.revLimit / (topGearRatio * finalDrive)) * 2 * Math.PI * this.wheelRadius * 60) / 1000;
+
     return {
       speedKmh: speedMs * 3.6,
       speedMs,
+      theoreticalTopKmh,
       rpm: this.engine.rpm,
       revLimit: this.setup.revLimit,
       maxRpmScale: Math.ceil((engineSpec.maxRevLimit + 1000) / 1000) * 1000,

@@ -72,7 +72,6 @@ export class HudController {
     this.mapCache = null;
     this.flashTimer = 0;
     this._displayManifoldBar = 0;
-    this._speedDialMax = 320;
 
     this._renderMfdHeader();
   }
@@ -241,7 +240,7 @@ export class HudController {
     this._updateTires(telemetry.tires, telemetry.tireSpec);
 
     // Draw Speedometer (w/ Fuel), Tachometer (w/ Boost), Full Map & Active MFD Page
-    this._drawSpeedometer(speedKmh, telemetry.fuelFraction ?? 1, telemetry.fuelL ?? 0);
+    this._drawSpeedometer(speedKmh, telemetry.fuelFraction ?? 1, telemetry.fuelL ?? 0, telemetry.theoreticalTopKmh);
     this._drawTachometer(
       telemetry.rpm,
       telemetry.revLimit,
@@ -314,10 +313,23 @@ export class HudController {
     }
   }
 
+  _computeSpeedDialScale(theoreticalTopKmh) {
+    const target = Math.max(120, (theoreticalTopKmh || 280) * 1.04);
+    const presets = [140, 160, 180, 200, 240, 280, 320, 360, 400, 450, 500];
+    for (const p of presets) {
+      if (target <= p) {
+        const majorStep = p <= 200 ? 20 : p <= 360 ? 40 : 50;
+        return { maxSpeed: p, majorStep };
+      }
+    }
+    const maxSpeed = Math.ceil(target / 100) * 100;
+    return { maxSpeed, majorStep: maxSpeed > 800 ? 200 : 100 };
+  }
+
   /**
    * Circular Needle-less Speedometer (transparent background) with circular Fuel Gauge inside.
    */
-  _drawSpeedometer(speedKmh, fuelFraction, fuelL) {
+  _drawSpeedometer(speedKmh, fuelFraction, fuelL, theoreticalTopKmh) {
     const ctx = this.speedCtx;
     const S = 188;
     const cx = S / 2;
@@ -326,10 +338,8 @@ export class HudController {
 
     ctx.clearRect(0, 0, S, S);
 
-    // Auto-expand ceiling cleanly for hypercars/F1 (320 -> 400 km/h)
-    if (speedKmh > 305) this._speedDialMax = 400;
-    else if (speedKmh < 240 && this._speedDialMax > 320) this._speedDialMax = 320;
-    const maxSpeed = this._speedDialMax;
+    // Automatically determine dial scale from the vehicle's gear ratio setup
+    const { maxSpeed, majorStep } = this._computeSpeedDialScale(theoreticalTopKmh);
 
     const startAng = Math.PI * 0.75; // 135°
     const totalSweep = Math.PI * 1.5; // 270°
@@ -357,7 +367,6 @@ export class HudController {
     }
 
     // Scale ticks & labels
-    const majorStep = maxSpeed >= 400 ? 50 : 40;
     const minorStep = majorStep / 2;
     ctx.lineCap = 'butt';
     ctx.font = '700 10.5px Rajdhani, Inter, sans-serif';

@@ -90,7 +90,7 @@
       </header>
 
       <div class="circuit-layout">
-        <!-- Left: 24 circuits list -->
+        <!-- Left Half: 24 circuits selection area -->
         <div class="circuit-list-panel">
           <div class="panel-header-row">
             <span>収録サーキット（24会場 / 27レイアウト）</span>
@@ -99,84 +99,99 @@
           <div id="circuit-grid" class="circuit-grid"></div>
         </div>
 
-        <!-- Right: Selected circuit details & weather -->
-        <aside class="circuit-detail-panel">
-          <div class="circuit-preview-card">
-            <div class="circuit-country-row">
-              <span id="detail-circuit-country" class="country-tag">JAPAN</span>
-              <span id="detail-circuit-feature" class="feature-tag">立体交差</span>
-            </div>
-            <h3 id="detail-circuit-name" class="detail-title">鈴鹿サーキット</h3>
-            <p id="detail-circuit-en" class="detail-subtitle">Suzuka International Racing Course</p>
-
-            <!-- Layout sub-selector (shown for Nurburgring etc.) -->
-            <div id="layout-selector-wrap" class="layout-selector-wrap hidden">
-              <span class="field-label">LAYOUT</span>
-              <div id="layout-selector-buttons" class="segmented-group"></div>
-            </div>
-
-            <!-- Stylized SVG silhouette placeholder / elevation info -->
-            <div class="circuit-map-preview">
-              <canvas id="circuit-preview-canvas" width="320" height="160"></canvas>
-            </div>
-
-            <div class="circuit-stats-grid">
-              <div class="stat-box">
-                <span class="stat-label">全長</span>
-                <span id="detail-length" class="stat-value">5,807 m</span>
-              </div>
-              <div class="stat-box">
-                <span class="stat-label">高低差</span>
-                <span id="detail-elevation" class="stat-value">40.4 m</span>
-              </div>
-              <div class="stat-box">
-                <span class="stat-label">コーナー数</span>
-                <span id="detail-corners" class="stat-value">18</span>
-              </div>
-              <div class="stat-box">
-                <span class="stat-label">ピットレーン</span>
-                <span id="detail-pit" class="stat-value">あり</span>
-              </div>
-            </div>
-
-            <p id="detail-description" class="circuit-description"></p>
+        <!-- Right Half: Ribbon-switched Course Overview & Rankings -->
+        <div class="circuit-right-panel">
+          <div id="circuit-right-ribbon" class="circuit-ribbon">
+            <button type="button" class="circuit-ribbon-btn active" data-right-tab="overview">コース概要</button>
+            <button type="button" class="circuit-ribbon-btn" data-right-tab="ranking">ランキング</button>
           </div>
 
-          <div class="weather-config-card">
-            <span class="field-label">WEATHER &amp; SURFACE CONDITION</span>
-            <div id="weather-options" class="weather-grid"></div>
-            <div class="surface-info-row">
-              <span>推定路面摩擦係数 (μ)</span>
-              <strong id="detail-surface-mu">1.00 (DRY)</strong>
-            </div>
-          </div>
-        </aside>
-
-        <!-- Right: Lap Time Rankings (Overall Top 10 & Per-Category Top 10) -->
-        <aside class="circuit-ranking-panel">
-          <div class="ranking-card">
-            <div class="ranking-card-header">
-              <div>
-                <span class="field-label" style="margin-bottom:2px;">OVERALL LEADERBOARD</span>
-                <h3 class="ranking-title">総合トップ10</h3>
+          <!-- Tab 1: Selected circuit details & weather -->
+          <aside id="circuit-tab-overview" class="circuit-detail-panel">
+            <div class="circuit-preview-card">
+              <div class="circuit-country-row">
+                <span id="detail-circuit-country" class="country-tag">JAPAN</span>
+                <span id="detail-circuit-feature" class="feature-tag">立体交差</span>
               </div>
-              <span id="ranking-overall-count" class="count-badge">0 / 10</span>
-            </div>
-            <div id="ranking-overall-list" class="ranking-list"></div>
-          </div>
+              <h3 id="detail-circuit-name" class="detail-title">鈴鹿サーキット</h3>
+              <p id="detail-circuit-en" class="detail-subtitle">Suzuka International Racing Course</p>
 
-          <div class="ranking-card">
-            <div class="ranking-card-header">
-              <div>
-                <span class="field-label" style="margin-bottom:2px;">CLASS LEADERBOARD</span>
-                <h3 id="ranking-category-title" class="ranking-title">車種別トップ10</h3>
+              <!-- Layout sub-selector (shown for Nurburgring etc.) -->
+              <div id="layout-selector-wrap" class="layout-selector-wrap hidden">
+                <span class="field-label">LAYOUT</span>
+                <div id="layout-selector-buttons" class="segmented-group"></div>
               </div>
-              <span id="ranking-category-count" class="count-badge">0 / 10</span>
+
+              <!-- Track silhouette preview -->
+              <div class="circuit-map-preview">
+                <canvas id="circuit-preview-canvas" width="320" height="160"></canvas>
+              </div>
+
+              <div class="circuit-stats-grid">
+                <div class="stat-box">
+                  <span class="stat-label">全長</span>
+                  <span id="detail-length" class="stat-value">5,807 m</span>
+                </div>
+                <div class="stat-box">
+                  <span class="stat-label">高低差</span>
+                  <span id="detail-elevation" class="stat-value">40.4 m</span>
+                </div>
+                <div class="stat-box">
+                  <span class="stat-label">コーナー数</span>
+                  <span id="detail-corners" class="stat-value">18</span>
+                </div>
+                <div class="stat-box">
+                  <span class="stat-label">ピットレーン</span>
+                  <span id="detail-pit" class="stat-value">あり</span>
+                </div>
+              </div>
+
+              <p id="detail-description" class="circuit-description"></p>
             </div>
-            <div id="ranking-category-tabs" class="ranking-cat-tabs"></div>
-            <div id="ranking-category-list" class="ranking-list"></div>
-          </div>
-        </aside>
+
+            <div class="weather-config-card">
+              <span class="field-label">WEATHER &amp; SURFACE CONDITION</span>
+              <div id="weather-options" class="weather-grid"></div>
+              <div class="surface-info-row">
+                <span>推定路面摩擦係数 (μ)</span>
+                <strong id="detail-surface-mu">1.00 (DRY)</strong>
+              </div>
+            </div>
+          </aside>
+
+          <!-- Tab 2: Lap Time Rankings (Sub-ribbon: Overall / Per-Category) -->
+          <aside id="circuit-tab-ranking" class="circuit-ranking-panel hidden">
+            <div id="circuit-ranking-ribbon" class="circuit-ribbon circuit-ribbon-sub">
+              <button type="button" class="circuit-ribbon-btn active" data-rank-tab="overall">総合</button>
+              <button type="button" class="circuit-ribbon-btn" data-rank-tab="category">車種別</button>
+            </div>
+
+            <div class="circuit-ranking-scroll">
+              <div id="ranking-pane-overall" class="ranking-card">
+                <div class="ranking-card-header">
+                  <div>
+                    <span class="field-label" style="margin-bottom:2px;">OVERALL LEADERBOARD</span>
+                    <h3 class="ranking-title">総合トップ10</h3>
+                  </div>
+                  <span id="ranking-overall-count" class="count-badge">0 / 10</span>
+                </div>
+                <div id="ranking-overall-list" class="ranking-list"></div>
+              </div>
+
+              <div id="ranking-pane-category" class="ranking-card hidden">
+                <div class="ranking-card-header">
+                  <div>
+                    <span class="field-label" style="margin-bottom:2px;">CLASS LEADERBOARD</span>
+                    <h3 id="ranking-category-title" class="ranking-title">車種別トップ10</h3>
+                  </div>
+                  <span id="ranking-category-count" class="count-badge">0 / 10</span>
+                </div>
+                <div id="ranking-category-tabs" class="ranking-cat-tabs"></div>
+                <div id="ranking-category-list" class="ranking-list"></div>
+              </div>
+            </div>
+          </aside>
+        </div>
       </div>
     </div>
   </section>
