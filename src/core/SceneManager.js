@@ -397,9 +397,9 @@ export class SceneManager {
     }
     const t = this.tvShakeTime;
     outVec.set(
-      (Math.sin(t * 27.3) * 0.6 + Math.sin(t * 59.1) * 0.4) * amplitude,
-      (Math.sin(t * 33.7 + 1.3) * 0.65 + Math.cos(t * 71.4) * 0.35) * amplitude,
-      (Math.cos(t * 23.9 + 2.1) * 0.5 + Math.sin(t * 47.8) * 0.5) * amplitude
+      (Math.sin(t * 14.5) * 0.65 + Math.sin(t * 23.1) * 0.35) * amplitude,
+      (Math.sin(t * 17.2 + 1.3) * 0.65 + Math.cos(t * 27.4) * 0.35) * amplitude,
+      (Math.cos(t * 13.1 + 2.1) * 0.6 + Math.sin(t * 21.8) * 0.4) * amplitude
     );
   }
 
@@ -501,10 +501,10 @@ export class SceneManager {
       this.tvRailSpeed = 0;
 
       if (nextShot === 'fixed_curb_pass') {
-        // Stationary ultra-low curb camera: car charges from depth and blasts right past the lens!
-        this.tvCamHeight = 0.62;
-        this.tvCamLatExtra = 1.65;
-        const aheadDistM = Math.max(42, Math.min(115, 22 + carSpeedMs * 1.45));
+        // Stationary low curb camera: car charges from depth and blasts right past the lens cleanly in frame
+        this.tvCamHeight = 0.78;
+        this.tvCamLatExtra = 2.6;
+        const aheadDistM = Math.max(44, Math.min(115, 24 + carSpeedMs * 1.45));
 
         if (samples && samples.length > 20) {
           const N = samples.length;
@@ -522,11 +522,11 @@ export class SceneManager {
             this.tvAnchorForward
           );
 
-          // Aim fixed lens slightly upstream toward the oncoming track centerline so the car fills the frame as it flashes by
-          const lookBackSteps = Math.max(2, Math.round(18 / this.trackSegLenM));
+          // Aim fixed lens slightly upstream toward the oncoming track centerline so the whole car fits cleanly in frame
+          const lookBackSteps = Math.max(2, Math.round(14 / this.trackSegLenM));
           const lookIdx = (anchorIdx - lookBackSteps + N) % N;
           const ls = samples[lookIdx];
-          this.tvFixedLookTarget.set(ls.x, ls.y + 0.78, ls.z);
+          this.tvFixedLookTarget.set(ls.x, ls.y + 0.82, ls.z);
         } else {
           const right = new THREE.Vector3(-forward.z, 0, forward.x).normalize();
           this.tvAnchorForward.copy(forward).normalize();
@@ -537,57 +537,57 @@ export class SceneManager {
             .add(new THREE.Vector3(0, this.tvCamHeight, 0));
           this.tvFixedLookTarget
             .copy(carPos)
-            .addScaledVector(forward, Math.max(10, aheadDistM - 18))
-            .add(new THREE.Vector3(0, 0.78, 0));
+            .addScaledVector(forward, Math.max(10, aheadDistM - 14))
+            .add(new THREE.Vector3(0, 0.82, 0));
         }
 
-        this.camera.fov = 44;
+        this.camera.fov = 50;
         this.camera.position.copy(this.tvCamPos);
         this.cameraLookTarget.copy(this.tvFixedLookTarget);
         this.camera.up.set(0, 1, 0);
         this.camera.lookAt(this.cameraLookTarget);
       } else if (nextShot === 'front_chase') {
-        // Aggressive low-slung camera car running just ahead of the nose, looking back at the charging car!
+        // Stabilized low-slung camera car running ahead of the nose, framing the whole car cleanly
         this.tvCamDuration = 4.2;
         this.tvChaseForward.copy(forward).normalize();
         this.tvChaseUp.copy(up).normalize();
         const chaseLeft = new THREE.Vector3().crossVectors(this.tvChaseUp, this.tvChaseForward).normalize();
         this.tvCamPos
           .copy(carPos)
-          .addScaledVector(this.tvChaseForward, 6.2)
-          .addScaledVector(chaseLeft, 1.85 * this.tvCamSide)
-          .addScaledVector(this.tvChaseUp, 0.92);
-        this.tvCamPos.y = Math.max(this.tvCamPos.y, this._getMinSafeCameraY(this.tvCamPos, 0.48));
+          .addScaledVector(this.tvChaseForward, 7.4)
+          .addScaledVector(chaseLeft, 2.5 * this.tvCamSide)
+          .addScaledVector(this.tvChaseUp, 1.08);
+        this.tvCamPos.y = Math.max(this.tvCamPos.y, this._getMinSafeCameraY(this.tvCamPos, 0.55));
         this.tvChasePos.copy(this.tvCamPos);
 
-        this.camera.fov = 54;
+        this.camera.fov = 55;
         this.camera.position.copy(this.tvCamPos);
-        this.cameraLookTarget.copy(carPos).addScaledVector(up, 0.62).addScaledVector(forward, 0.45);
-        this._applyCameraRoll(0.045 * this.tvCamSide);
+        this.cameraLookTarget.copy(carPos).addScaledVector(up, 0.65).addScaledVector(forward, 0.15);
+        this._applyCameraRoll(0.022 * this.tvCamSide);
         this.camera.lookAt(this.cameraLookTarget);
       } else if (nextShot === 'side_low_chase') {
-        // Ultra-low sweeping side-tracking shot gliding from front-3/4 across the wheel arch to rear-3/4
+        // Stabilized low sweeping side-tracking shot gliding from front-3/4 to rear-3/4 with full vehicle framing
         this.tvCamDuration = 4.0;
         this.tvChaseForward.copy(forward).normalize();
         this.tvChaseUp.copy(up).normalize();
         const chaseLeft = new THREE.Vector3().crossVectors(this.tvChaseUp, this.tvChaseForward).normalize();
         this.tvCamPos
           .copy(carPos)
-          .addScaledVector(this.tvChaseForward, 3.6)
-          .addScaledVector(chaseLeft, 3.1 * this.tvCamSide)
-          .addScaledVector(this.tvChaseUp, 0.68);
-        this.tvCamPos.y = Math.max(this.tvCamPos.y, this._getMinSafeCameraY(this.tvCamPos, 0.42));
+          .addScaledVector(this.tvChaseForward, 4.4)
+          .addScaledVector(chaseLeft, 4.6 * this.tvCamSide)
+          .addScaledVector(this.tvChaseUp, 0.88);
+        this.tvCamPos.y = Math.max(this.tvCamPos.y, this._getMinSafeCameraY(this.tvCamPos, 0.50));
         this.tvChasePos.copy(this.tvCamPos);
 
-        this.camera.fov = 56;
+        this.camera.fov = 55;
         this.camera.position.copy(this.tvCamPos);
-        this.cameraLookTarget.copy(carPos).addScaledVector(up, 0.58);
-        this._applyCameraRoll(-0.035 * this.tvCamSide);
+        this.cameraLookTarget.copy(carPos).addScaledVector(up, 0.62);
+        this._applyCameraRoll(-0.018 * this.tvCamSide);
         this.camera.lookAt(this.cameraLookTarget);
       } else if (nextShot === 'close_static_pan') {
-        // Fixed low curb camera that whip-pans violently as the car blasts past, then zooms into the receding tail
-        this.tvCamHeight = 0.85;
-        this.tvCamLatExtra = 2.35;
+        // Fixed low curb camera that smoothly pans as the car blasts past, then zooms into the receding tail
+        this.tvCamHeight = 0.95;
+        this.tvCamLatExtra = 3.2;
         const aheadDistM = Math.max(55, Math.min(125, 42 + speedKmh * 0.28));
 
         if (samples && samples.length > 20) {
@@ -666,119 +666,103 @@ export class SceneManager {
     const shakeVec = new THREE.Vector3();
 
     if (shot === 'fixed_curb_pass') {
-      // Strictly stationary camera; add subtle aerodynamic blast buffeting right as the car passes inches away!
+      // Strictly stationary camera with very subtle aerodynamic buffeting right as the car passes
       const liveDist = this.tvCamPos.distanceTo(carPos);
-      const blastFactor = Math.max(0, 1 - liveDist / 16) * Math.min(1.4, carSpeedMs / 45);
-      this._computeCameraShake(blastFactor * blastFactor * 0.14, shakeVec);
+      const blastFactor = Math.max(0, 1 - liveDist / 14) * Math.min(1.1, carSpeedMs / 55);
+      this._computeCameraShake(blastFactor * blastFactor * 0.018, shakeVec);
 
       this.camera.position.copy(this.tvCamPos).add(shakeVec);
       this.cameraLookTarget.copy(this.tvFixedLookTarget);
       this.camera.up.set(0, 1, 0);
       this.camera.lookAt(this.cameraLookTarget);
 
-      // Keep crisp fixed wide-normal lens (slight micro-punch as car blasts right into foreground)
-      const targetFov = 43 + blastFactor * 4.5;
-      this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 10);
+      // Keep crisp wide-normal lens so the passing vehicle stays cleanly framed
+      const targetFov = 50 + blastFactor * 2.5;
+      this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 8);
       this.camera.updateProjectionMatrix();
       return;
     }
 
     if (shot === 'front_chase') {
-      // Smoothly track the car's heading so the car visibly dances, leans, and darts inside the frame
-      this.tvChaseForward.lerp(forward, Math.min(1, dt * 5.2)).normalize();
-      this.tvChaseUp.lerp(up, Math.min(1, dt * 4.5)).normalize();
+      // Smoothly track car heading in car-relative coordinates (zero world-space velocity lag -> car never clips out of frame!)
+      this.tvChaseForward.lerp(forward, Math.min(1, dt * 7.5)).normalize();
+      this.tvChaseUp.lerp(up, Math.min(1, dt * 6.0)).normalize();
       const chaseLeft = new THREE.Vector3().crossVectors(this.tvChaseUp, this.tvChaseForward).normalize();
 
       const progress = Math.min(1, this.tvCamAge / Math.max(0.1, this.tvCamDuration));
-      const speedNorm = Math.min(1.2, speedKmh / 240);
-      // Gradually close in on the front nose while subtly drifting laterally across the front 3/4 angle
-      const aheadDist = 6.3 - progress * 1.45 + speedNorm * 0.65;
-      const latDist = (1.95 - progress * 0.55 + Math.sin(this.tvCamAge * 1.1) * 0.25) * this.tvCamSide;
-      const height = 0.92 - progress * 0.22 + Math.sin(this.tvCamAge * 1.6) * 0.06;
+      const speedNorm = Math.min(1.1, speedKmh / 260);
+      // Gradually close in on the front 3/4 while keeping generous margin so the full vehicle remains framed
+      const aheadDist = 7.4 - progress * 1.1 + speedNorm * 0.45;
+      const latDist = (2.5 - progress * 0.45) * this.tvCamSide;
+      const height = 1.08 - progress * 0.16;
 
-      const desiredPos = carPos
-        .clone()
+      this.tvCamPos
+        .copy(carPos)
         .addScaledVector(this.tvChaseForward, aheadDist)
         .addScaledVector(chaseLeft, latDist)
         .addScaledVector(this.tvChaseUp, height);
-      desiredPos.y = Math.max(desiredPos.y, this._getMinSafeCameraY(desiredPos, 0.45));
+      this.tvCamPos.y = Math.max(this.tvCamPos.y, this._getMinSafeCameraY(this.tvCamPos, 0.55));
+      this.tvChasePos.copy(this.tvCamPos);
 
-      this.tvChasePos.lerp(desiredPos, Math.min(1, dt * 9.5));
-      this.tvCamPos.copy(this.tvChasePos);
-
-      // Subtle high-speed road & wind micro-vibration for raw speed sensation
-      this._computeCameraShake(0.012 + speedNorm * 0.032, shakeVec);
-      this.camera.position.copy(this.tvCamPos).add(shakeVec);
-
-      const desiredLook = carPos
-        .clone()
-        .addScaledVector(up, 0.58)
-        .addScaledVector(forward, 0.55)
-        .addScaledVector(left, -0.18 * this.tvCamSide);
-      this.cameraLookTarget.lerp(desiredLook, Math.min(1, dt * 16));
-      this._applyCameraRoll((0.048 - progress * 0.018) * this.tvCamSide);
+      // Gimbal-stabilized camera car (no jitter/shake) locked directly onto vehicle center
+      this.camera.position.copy(this.tvCamPos);
+      this.cameraLookTarget
+        .copy(carPos)
+        .addScaledVector(up, 0.65)
+        .addScaledVector(forward, 0.15);
+      this._applyCameraRoll((0.022 - progress * 0.008) * this.tvCamSide);
       this.camera.lookAt(this.cameraLookTarget);
 
-      // Dynamic speed-reactive wide FOV (53° -> 65°) to accentuate rushing asphalt & trackside blur
-      const targetFov = Math.min(66, 53 + speedKmh * 0.045);
-      this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 5.5);
+      const targetFov = Math.min(62, 54 + speedKmh * 0.032);
+      this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 5.0);
       this.camera.updateProjectionMatrix();
       return;
     }
 
     if (shot === 'side_low_chase') {
-      this.tvChaseForward.lerp(forward, Math.min(1, dt * 5.8)).normalize();
-      this.tvChaseUp.lerp(up, Math.min(1, dt * 4.5)).normalize();
+      // Smoothly track car heading in car-relative coordinates (zero velocity lag)
+      this.tvChaseForward.lerp(forward, Math.min(1, dt * 8.0)).normalize();
+      this.tvChaseUp.lerp(up, Math.min(1, dt * 6.0)).normalize();
       const chaseLeft = new THREE.Vector3().crossVectors(this.tvChaseUp, this.tvChaseForward).normalize();
 
       const progress = Math.min(1, this.tvCamAge / Math.max(0.1, this.tvCamDuration));
-      const speedNorm = Math.min(1.2, speedKmh / 240);
-      // Sweep cleanly from front wheel/nose (+3.8m) past the doors to rear wing (-3.4m)
-      const foreAft = 3.8 - progress * 7.2;
-      const latDist = (3.15 - Math.sin(progress * Math.PI) * 0.45) * this.tvCamSide;
-      const height = 0.62 + progress * 0.34;
+      // Sweep cleanly from front-3/4 (+4.4m) past the doors to rear-3/4 (-3.8m) with full car in frame
+      const foreAft = 4.4 - progress * 8.2;
+      const latDist = (4.6 - Math.sin(progress * Math.PI) * 0.35) * this.tvCamSide;
+      const height = 0.88 + progress * 0.28;
 
-      const desiredPos = carPos
-        .clone()
+      this.tvCamPos
+        .copy(carPos)
         .addScaledVector(this.tvChaseForward, foreAft)
         .addScaledVector(chaseLeft, latDist)
         .addScaledVector(this.tvChaseUp, height);
-      desiredPos.y = Math.max(desiredPos.y, this._getMinSafeCameraY(desiredPos, 0.40));
+      this.tvCamPos.y = Math.max(this.tvCamPos.y, this._getMinSafeCameraY(this.tvCamPos, 0.50));
+      this.tvChasePos.copy(this.tvCamPos);
 
-      this.tvChasePos.lerp(desiredPos, Math.min(1, dt * 10.5));
-      this.tvCamPos.copy(this.tvChasePos);
-
-      this._computeCameraShake(0.01 + speedNorm * 0.028, shakeVec);
-      this.camera.position.copy(this.tvCamPos).add(shakeVec);
-
-      const desiredLook = carPos
-        .clone()
-        .addScaledVector(up, 0.56)
-        .addScaledVector(forward, 0.35 - progress * 0.7);
-      this.cameraLookTarget.lerp(desiredLook, Math.min(1, dt * 18));
-      this._applyCameraRoll(-0.036 * this.tvCamSide);
+      this.camera.position.copy(this.tvCamPos);
+      this.cameraLookTarget.copy(carPos).addScaledVector(up, 0.62);
+      this._applyCameraRoll(-0.018 * this.tvCamSide);
       this.camera.lookAt(this.cameraLookTarget);
 
-      const targetFov = Math.min(64, 52 + speedKmh * 0.04);
-      this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 5.5);
+      const targetFov = Math.min(60, 53 + speedKmh * 0.028);
+      this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 5.0);
       this.camera.updateProjectionMatrix();
       return;
     }
 
     if (shot === 'close_static_pan') {
-      // Stationary low curb position with fast whip-pan tracking & wind buffeting at apex pass
+      // Stationary low curb position with zero-lag center tracking & minimal pass buffeting
       const liveDist = this.tvCamPos.distanceTo(carPos);
-      const blastFactor = Math.max(0, 1 - liveDist / 18) * Math.min(1.3, carSpeedMs / 45);
-      this._computeCameraShake(blastFactor * blastFactor * 0.11, shakeVec);
+      const blastFactor = Math.max(0, 1 - liveDist / 16) * Math.min(1.1, carSpeedMs / 55);
+      this._computeCameraShake(blastFactor * blastFactor * 0.012, shakeVec);
 
       this.camera.position.copy(this.tvCamPos).add(shakeVec);
-      const desiredLook = carPos.clone().add(new THREE.Vector3(0, 0.76, 0));
-      this.cameraLookTarget.lerp(desiredLook, Math.min(1, dt * 20));
+      this.cameraLookTarget.copy(carPos).add(new THREE.Vector3(0, 0.78, 0));
       this.camera.up.set(0, 1, 0);
       this.camera.lookAt(this.cameraLookTarget);
 
-      // Dramatic wide-angle rush at close pass (~58°) snapping into telephoto zoom (~22°) as car rockets away
-      const targetFov = Math.max(22, Math.min(58, 60 - (liveDist - 10) * 0.36));
+      // Wide framing during close pass (~62°) transitioning smoothly to telephoto (~24°) as car pulls away
+      const targetFov = Math.max(24, Math.min(62, 64 - (liveDist - 12) * 0.36));
       this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 7.5);
       this.camera.updateProjectionMatrix();
       return;
@@ -811,8 +795,7 @@ export class SceneManager {
     }
 
     this.camera.position.copy(this.tvCamPos);
-    const desiredLook = carPos.clone().add(new THREE.Vector3(0, 0.85, 0));
-    this.cameraLookTarget.lerp(desiredLook, Math.min(1, dt * 16));
+    this.cameraLookTarget.copy(carPos).add(new THREE.Vector3(0, 0.85, 0));
     this.camera.up.set(0, 1, 0);
     this.camera.lookAt(this.cameraLookTarget);
 
