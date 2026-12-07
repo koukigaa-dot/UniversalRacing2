@@ -402,43 +402,55 @@
     </div>
   </div>
 
-  <!-- Garage Modal -->
-  <div id="modal-garage" class="modal-backdrop hidden">
-    <div class="modal-card garage-card">
-      <header class="garage-header">
-        <div>
-          <span class="menu-eyebrow">TUNING &amp; MACHINE SETUP</span>
-          <h2 class="modal-title">ガレージ / GARAGE</h2>
+  <!-- Full-Screen Garage Screen (3:7 Overview & Partitioned Settings) -->
+  <div id="modal-garage" class="garage-fullscreen hidden">
+    <div class="garage-shell">
+      <!-- Left 30%: Overview Column (3D Preview, Category, Summary, Dyno Chart) -->
+      <aside class="garage-overview">
+        <div class="garage-preview-block">
+          <div class="garage-preview-stage">
+            <canvas id="garage-preview-canvas"></canvas>
+            <span class="garage-preview-hint">DRAG TO ROTATE</span>
+          </div>
+          <div class="garage-category-banner">
+            <div id="garage-cat-name" class="garage-cat-name">スポーツカー</div>
+            <div id="garage-cat-sub" class="garage-cat-sub">Sports Car · 1,280 kg · 45:55</div>
+          </div>
         </div>
-        <div class="garage-header-stats">
-          <div class="g-stat">
-            <span>MAX POWER</span>
-            <strong id="garage-stat-ps">420 PS</strong>
-          </div>
-          <div class="g-stat">
-            <span>WEIGHT</span>
-            <strong id="garage-stat-weight">1,320 kg</strong>
-          </div>
-          <div class="g-stat">
-            <span>F/R BALANCE</span>
-            <strong id="garage-stat-balance">53 : 47</strong>
-          </div>
-          <button id="btn-garage-reset" class="gt-btn-sm">初期化 / RESET</button>
-          <button id="btn-garage-close" class="gt-btn-sm gt-btn-accent">適用して閉じる / APPLY</button>
+
+        <div id="garage-summary" class="garage-summary">
+          <!-- Populated dynamically by GarageModal.js -->
         </div>
-      </header>
 
-      <div class="garage-tabs" id="garage-tabs">
-        <button class="garage-tab active" data-tab="vehicle">車種・外観</button>
-        <button class="garage-tab" data-tab="tires">タイヤ・空力</button>
-        <button class="garage-tab" data-tab="drivetrain">駆動系・ギア</button>
-        <button class="garage-tab" data-tab="engine">エンジン</button>
-        <button class="garage-tab" data-tab="suspension">足回り・ブレーキ</button>
-      </div>
+        <div class="garage-dyno-bottom">
+          <div class="garage-dyno-head">
+            <span>出力曲線 / POWER &amp; TORQUE</span>
+            <span id="garage-dyno-asp" class="garage-dyno-asp">NA</span>
+          </div>
+          <div class="dyno-canvas-wrap">
+            <canvas id="garage-dyno-canvas" width="380" height="168"></canvas>
+          </div>
+        </div>
+      </aside>
 
-      <div class="garage-body" id="garage-body">
-        <!-- Populated dynamically by GarageModal.js -->
-      </div>
+      <!-- Right 70%: Partitioned Settings List with Inline Dropdown Controls -->
+      <section class="garage-settings-pane">
+        <header class="garage-topbar">
+          <div class="garage-topbar-title">
+            <span class="menu-eyebrow">TUNING &amp; MACHINE SETUP</span>
+            <h2 class="modal-title">ガレージ / GARAGE</h2>
+          </div>
+          <div class="garage-topbar-actions">
+            <button id="btn-garage-rev-test" class="gt-btn-sm">🔊 空ぶかし試聴</button>
+            <button id="btn-garage-reset" class="gt-btn-sm">初期化 / RESET</button>
+            <button id="btn-garage-close" class="gt-btn-sm gt-btn-accent">適用して閉じる / APPLY</button>
+          </div>
+        </header>
+
+        <div class="garage-body" id="garage-body">
+          <!-- Populated dynamically by GarageModal.js -->
+        </div>
+      </section>
     </div>
   </div>
 

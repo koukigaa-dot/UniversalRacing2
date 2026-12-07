@@ -1,10 +1,10 @@
+import * as THREE from 'three';
 import {
   ASPIRATION_TYPES,
   BODY_COLOR_PRESETS,
   DRIVETRAINS,
   ENGINE_LAYOUTS,
   ENGINE_TYPES,
-  SUPERCHARGER_SPEC,
   TCS_LEVELS,
   TIRE_TYPES,
   TRANSMISSION_TYPES,
@@ -18,672 +18,1181 @@ import {
   getDefaultBoostBar,
   getEngineById,
   getMaxBoostBar,
+  getTireById,
   getTransmissionById,
   getTurboById,
 } from '../config/defaults.js';
-import { getVehicleVisualSpec } from '../vehicles/VehicleModelFactory.js';
+import { buildVehicleBody, getVehicleVisualSpec } from '../vehicles/VehicleModelFactory.js';
+import { createWheelAssembly } from '../vehicles/WheelFactory.js';
+
+const WHEEL_KEYS = ['FL', 'FR', 'RL', 'RR'];
+
+function disposeObject3D(obj) {
+  obj.traverse((child) => {
+    if (child.isMesh) {
+      if (child.geometry) child.geometry.dispose();
+      if (Array.isArray(child.material)) {
+        child.material.forEach((m) => m.dispose());
+      } else if (child.material) {
+        child.material.dispose();
+      }
+    }
+  });
+}
+
+function getDriveCode(setup) {
+  if (setup.drivetrain === 'FF') return 'FF';
+  if (setup.drivetrain === '4WD') return '4WD';
+  if (setup.engineLayout === 'middle') return 'MR';
+  if (setup.engineLayout === 'rear') return 'RR';
+  return 'FR';
+}
 
 export class GarageModal {
   constructor(stateManager, onClose, onPreviewRev = null) {
     this.state = stateManager;
     this.onClose = onClose;
     this.onPreviewRev = onPreviewRev;
-    this.activeTab = 'vehicle';
+    this.openItemId = null;
+    this.isVisible = false;
 
     this.backdrop = document.getElementById('modal-garage');
     this.bodyEl = document.getElementById('garage-body');
-    this.tabsEl = document.getElementById('garage-tabs');
-    this.elStatPs = document.getElementById('garage-stat-ps');
-    this.elStatWeight = document.getElementById('garage-stat-weight');
-    this.elStatBalance = document.getElementById('garage-stat-balance');
+    this.elCatName = document.getElementById('garage-cat-name');
+    this.elCatSub = document.getElementById('garage-cat-sub');
+    this.elSummary = document.getElementById('garage-summary');
+    this.elDynoAsp = document.getElementById('garage-dyno-asp');
+    this.previewCanvas = document.getElementById('garage-preview-canvas');
 
-    document.getElementById('btn-garage-close').addEventListener('click', () => this.onClose());
-    const resetBtn = document.getElementById('btn-garage-reset');
-    if (resetBtn) {
-      resetBtn.addEventListener('click', () => {
-        this.state.resetCurrentCategorySetup();
-        this.render();
-      });
-    }
+    // Dedicated lightweight 3D preview renderer state (initialized lazily on first open)
+    this._preview = null;
+    this._previewRaf = 0;
+    this._previewOrbit = 0.62;
+    this._previewDragging = false;
+    this._previewLastX = 0;
 
-    this.tabsEl.addEventListener('click', (e) => {
-      const btn = e.target.closest('.garage-tab');
-      if (!btn) return;
-      this.activeTab = btn.dataset.tab;
-      for (const t of this.tabsEl.querySelectorAll('.garage-tab')) {
-        t.classList.toggle('active', t.dataset.tab === this.activeTab);
-      }
+    document.getElementById('btn-garage-close')?.addEventListener('click', () => this.onClose());
+    document.getElementById('btn-garage-reset')?.addEventListener('click', () => {
+      this.state.resetCurrentCategorySetup();
       this.render();
     });
+    document.getElementById('btn-garage-rev-test')?.addEventListener('click', () => {
+      if (!this.onPreviewRev) return;
+      const s = this.state.carSetup;
+      this.onPreviewRev(s.engineTypeId, s.revLimit, s);
+    });
+
+    this._bindPreviewDrag();
+    this._onResize = this._onResize.bind(this);
+    window.addEventListener('resize', this._onResize);
   }
 
   setVisible(visible) {
-    this.backdrop.classList.toggle('hidden', !visible);
-    if (visible) this.render();
-  }
-
-  _updateHeaderStats() {
-    const setup = this.state.carSetup;
-    const cat = getCategoryById(setup.categoryId);
-    const layout = ENGINE_LAYOUTS.find((l) => l.id === setup.engineLayout) || ENGINE_LAYOUTS[0];
-    const dyno = computeEngineDynoCurve(setup, 60);
-    const peakPS = Math.round(dyno.peakPowerPS);
-    const fPct = Math.round(layout.frontWeightRatio * 100);
-    const rPct = 100 - fPct;
-
-    this.elStatPs.textContent = `${peakPS.toLocaleString()} PS`;
-    this.elStatWeight.textContent = `${cat.baseMass.toLocaleString()} kg`;
-    this.elStatBalance.textContent = `${fPct} : ${rPct}`;
-  }
-
-  render() {
-    this._updateHeaderStats();
-    const setup = this.state.carSetup;
-
-    if (this.activeTab === 'vehicle') {
-      this._renderVehicleTab(setup);
-    } else if (this.activeTab === 'tires') {
-      this._renderTiresTab(setup);
-    } else if (this.activeTab === 'drivetrain') {
-      this._renderDrivetrainTab(setup);
-    } else if (this.activeTab === 'engine') {
-      this._renderEngineTab(setup);
-    } else if (this.activeTab === 'suspension') {
-      this._renderSuspensionTab(setup);
+    this.isVisible = Boolean(visible);
+    this.backdrop.classList.toggle('hidden', !this.isVisible);
+    if (this.isVisible) {
+      this._ensurePreviewInit();
+      this.render();
+      this._resizePreview();
+      this._startPreviewLoop();
+    } else {
+      this._stopPreviewLoop();
     }
   }
 
-  _renderVehicleTab(setup) {
-    this.bodyEl.innerHTML = `
-      <div class="garage-section">
-        <div class="garage-section-title">
-          <span>車種カテゴリー（全10種）</span>
-          <small>車種ごとにチューニング自動保存</small>
-        </div>
-        <div class="option-grid-3">
-          ${VEHICLE_CATEGORIES.map((v) => {
-            const saved = this.state.carSetupsByCategory?.[v.id] || createDefaultCarSetup(v.id);
-            return `
-            <button class="choice-btn ${v.id === setup.categoryId ? 'active' : ''}" data-category="${v.id}">
-              <strong>${v.name}</strong>
-              <small>${v.en} · ${v.baseMass} kg · ${saved.engineTypeId} ${saved.aspiration || 'NA'} / ${saved.drivetrain} / ${saved.tireId}</small>
-            </button>`;
-          }).join('')}
-        </div>
-      </div>
-
-      <div class="garage-section">
-        <div class="garage-section-title"><span>ホイールデザイン（足回り連動・交換可能）</span></div>
-        <div class="option-grid-5">
-          ${WHEEL_DESIGNS.map(
-            (w) => `
-            <button class="choice-btn ${w.id === setup.wheelId ? 'active' : ''}" data-wheel="${w.id}">
-              <strong>${w.name}</strong>
-              <small>${w.spokes} Spokes</small>
-            </button>`
-          ).join('')}
-        </div>
-      </div>
-
-      <div class="garage-section">
-        <div class="garage-section-title"><span>ボディカラー</span></div>
-        <div class="color-swatches">
-          ${BODY_COLOR_PRESETS.map(
-            (c) => `
-            <button class="color-swatch ${c.hex.toLowerCase() === setup.bodyColor.toLowerCase() ? 'active' : ''}"
-              title="${c.name}" style="background:${c.hex}" data-color="${c.hex}"></button>`
-          ).join('')}
-          <label class="color-picker-wrap">
-            カスタム色:
-            <input type="color" id="garage-custom-color" value="${setup.bodyColor}" />
-          </label>
-        </div>
-      </div>
-    `;
-
-    this.bodyEl.querySelectorAll('[data-category]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.state.selectCategory(btn.dataset.category);
-        this.render();
-      });
-    });
-
-    this.bodyEl.querySelectorAll('[data-wheel]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.state.updateCarSetup({ wheelId: btn.dataset.wheel });
-        this.render();
-      });
-    });
-
-    this.bodyEl.querySelectorAll('[data-color]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.state.updateCarSetup({ bodyColor: btn.dataset.color });
-        this.render();
-      });
-    });
-
-    const picker = this.bodyEl.querySelector('#garage-custom-color');
-    picker.addEventListener('input', (e) => {
-      this.state.updateCarSetup({ bodyColor: e.target.value });
-    });
+  _onResize() {
+    if (!this.isVisible) return;
+    this._resizePreview();
+    const setup = this.state.carSetup;
+    this._drawEngineDynoChart(setup, computeEngineDynoCurve(setup));
   }
 
-  _renderTiresTab(setup) {
-    const cat = getCategoryById(setup.categoryId);
-    const maxDf = cat.maxDownforceSetting;
+  // ==================== 3D VEHICLE PREVIEW (OVERVIEW TOP) ====================
+  _bindPreviewDrag() {
+    if (!this.previewCanvas) return;
+    const stage = this.previewCanvas.parentElement;
+    if (!stage) return;
 
-    this.bodyEl.innerHTML = `
-      <div class="garage-section">
-        <div class="garage-section-title"><span>タイヤ種類（全10種）</span></div>
-        <div class="option-grid-2">
-          ${TIRE_TYPES.map(
-            (t) => `
-            <button class="choice-btn ${t.id === setup.tireId ? 'active' : ''}" data-tire="${t.id}">
-              <strong>[${t.code}] ${t.name}</strong>
-              <small>DRY μ:${t.grip.toFixed(2)} · WET μ:${t.wetGrip.toFixed(2)} · 適正:${t.optTempMin}-${t.optTempMax}°C</small>
-            </button>`
-          ).join('')}
-        </div>
-      </div>
-
-      <div class="garage-section">
-        <div class="garage-section-title">
-          <span>ダウンフォース設定（速度²に比例 / ドラッグ連動）</span>
-          <small>上限 ${maxDf}${cat.fanSuctionN ? ` · ファン吸引 +${Math.round(cat.fanSuctionN / 9.80665).toLocaleString()} kgf` : ''}</small>
-        </div>
-        <div class="slider-row">
-          <span>フロント DF</span>
-          <input type="range" id="sl-df-f" min="0" max="${maxDf}" step="5" value="${Math.min(setup.downforceFront, maxDf)}" />
-          <span class="slider-val" id="val-df-f">${Math.min(setup.downforceFront, maxDf)}</span>
-        </div>
-        <div class="slider-row">
-          <span>リア DF</span>
-          <input type="range" id="sl-df-r" min="0" max="${maxDf}" step="5" value="${Math.min(setup.downforceRear, maxDf)}" />
-          <span class="slider-val" id="val-df-r">${Math.min(setup.downforceRear, maxDf)}</span>
-        </div>
-      </div>
-    `;
-
-    this.bodyEl.querySelectorAll('[data-tire]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.state.updateCarSetup({ tireId: btn.dataset.tire });
-        this.render();
-      });
-    });
-
-    this._bindSlider('sl-df-f', 'val-df-f', (v) => {
-      this.state.updateCarSetup({ downforceFront: Number(v) });
-    });
-    this._bindSlider('sl-df-r', 'val-df-r', (v) => {
-      this.state.updateCarSetup({ downforceRear: Number(v) });
-    });
-  }
-
-  _renderDrivetrainTab(setup) {
-    const txType = setup.transmissionType || 'SCT';
-    const txSpec = getTransmissionById(txType);
-    const isCvt = txType === 'CVT';
-    const vSpec = getVehicleVisualSpec(setup.categoryId);
-    const cvtTopKmh = Math.round(
-      ((setup.revLimit / ((txSpec.minRatio || 0.58) * setup.finalDrive)) * 2 * Math.PI * vSpec.wheelRadius * 60) / 1000
-    );
-
-    this.bodyEl.innerHTML = `
-      <div class="garage-section">
-        <div class="garage-section-title"><span>駆動方式</span></div>
-        <div class="option-grid-3">
-          ${DRIVETRAINS.map(
-            (d) => `
-            <button class="choice-btn ${d.id === setup.drivetrain ? 'active' : ''}" data-drive="${d.id}">
-              <strong>${d.name}</strong>
-            </button>`
-          ).join('')}
-        </div>
-      </div>
-
-      <div class="garage-section">
-        <div class="garage-section-title">
-          <span>トランスミッション形式（SCT / DCT / CVT）</span>
-          <small>SCT / DCT を選択すると AT / MT の操作方式を選べます</small>
-        </div>
-        <div class="option-grid-3" style="margin-bottom:10px;">
-          ${TRANSMISSION_TYPES.map(
-            (tx) => `
-            <button class="choice-btn ${tx.id === txType ? 'active' : ''}" data-txtype="${tx.id}">
-              <strong>${tx.name}</strong>
-              <small>${tx.desc}</small>
-            </button>`
-          ).join('')}
-        </div>
-        ${
-          !isCvt
-            ? `
-        <div class="garage-section-title" style="margin-bottom:6px;font-size:0.8rem;">
-          <span>シフト操作方式（${txType}）</span>
-          <small>${txType === 'SCT' ? 'シフト時 0.22秒 の変速ラグ発生' : 'シフト時 0.035秒 の超高速シームレス変速'}</small>
-        </div>
-        <div class="option-grid-2">
-          <button class="choice-btn ${setup.shiftMode === 'MT' ? 'active' : ''}" data-shift="MT">
-            <strong>MT（マニュアル）</strong><small>任意タイミングでシフト操作（${txType}）</small>
-          </button>
-          <button class="choice-btn ${setup.shiftMode === 'AT' ? 'active' : ''}" data-shift="AT">
-            <strong>AT（オートマチック）</strong><small>回転数に応じて自動変速（${txType}）</small>
-          </button>
-        </div>`
-            : `<div class="aspiration-note">CVT（無段変速機）：変速ショック・ラグゼロの自動無段変速専用です。アクセル全開時は最高出力回転数付近を維持してシームレスに加速します（変速比 ${(txSpec.maxRatio || 3.45).toFixed(2)} 〜 ${(txSpec.minRatio || 0.58).toFixed(2)}）。</div>`
-        }
-      </div>
-
-      <div class="garage-section">
-        <div class="garage-section-title">
-          <span>トラクションコントロール（TCS）</span>
-          <small>走行中もキー操作で即時切替可能（初期キー: T）</small>
-        </div>
-        <div class="option-grid-6">
-          ${TCS_LEVELS.map(
-            (t) => `
-            <button class="choice-btn ${t.level === (setup.tcsLevel ?? 2) ? 'active' : ''}" data-tcs="${t.level}">
-              <strong>${t.label}</strong>
-              <small>${t.short}</small>
-            </button>`
-          ).join('')}
-        </div>
-      </div>
-
-      ${
-        !isCvt
-          ? `
-      <div class="garage-section">
-        <div class="garage-section-title"><span>トランスミッション段数（4速〜8速）</span></div>
-        <div class="option-grid-5">
-          ${[4, 5, 6, 7, 8]
-            .map(
-              (n) => `
-            <button class="choice-btn ${n === setup.gearCount ? 'active' : ''}" data-gearcount="${n}">
-              <strong>${n} 速</strong>
-            </button>`
-            )
-            .join('')}
-        </div>
-      </div>
-
-      <div class="garage-section">
-        <div class="garage-section-title">
-          <span>ギア比 &amp; ファイナルギア比セッティング</span>
-          <small>各ギア右側にレブリミット到達時の理論速度を表示</small>
-        </div>
-        ${setup.gearRatios
-          .slice(0, setup.gearCount)
-          .map((ratio, i) => {
-            const kmh = Math.round(
-              ((setup.revLimit / (ratio * setup.finalDrive)) * 2 * Math.PI * vSpec.wheelRadius * 60) / 1000
-            );
-            return `
-          <div class="slider-row">
-            <span>${i + 1} 速ギア比</span>
-            <input type="range" id="sl-gear-${i}" min="0.55" max="4.80" step="0.02" value="${ratio.toFixed(2)}" />
-            <span class="slider-val" id="val-gear-${i}">${ratio.toFixed(2)} (${kmh})</span>
-          </div>`;
-          })
-          .join('')}
-        <div class="slider-row" style="border-top:1px solid rgba(255,255,255,0.1); margin-top:6px; padding-top:10px;">
-          <span>ファイナルギア比</span>
-          <input type="range" id="sl-final" min="2.20" max="5.80" step="0.05" value="${setup.finalDrive.toFixed(2)}" />
-          <span class="slider-val" id="val-final">${setup.finalDrive.toFixed(2)}</span>
-        </div>
-      </div>`
-          : `
-      <div class="garage-section">
-        <div class="garage-section-title">
-          <span>CVT ファイナルギア比セッティング</span>
-          <small id="val-cvt-top">オーバードライブ理論最高速: ${cvtTopKmh} km/h</small>
-        </div>
-        <div class="slider-row">
-          <span>ファイナルギア比</span>
-          <input type="range" id="sl-final" min="2.20" max="5.80" step="0.05" value="${setup.finalDrive.toFixed(2)}" />
-          <span class="slider-val" id="val-final">${setup.finalDrive.toFixed(2)}</span>
-        </div>
-      </div>`
-      }
-    `;
-
-    this.bodyEl.querySelectorAll('[data-drive]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.state.updateCarSetup({ drivetrain: btn.dataset.drive });
-        this.render();
-      });
-    });
-
-    this.bodyEl.querySelectorAll('[data-txtype]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const nextTx = btn.dataset.txtype;
-        const patch = { transmissionType: nextTx };
-        if (nextTx === 'CVT') patch.shiftMode = 'AT';
-        this.state.updateCarSetup(patch);
-        this.render();
-      });
-    });
-
-    this.bodyEl.querySelectorAll('[data-shift]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.state.updateCarSetup({ shiftMode: btn.dataset.shift });
-        this.render();
-      });
-    });
-
-    this.bodyEl.querySelectorAll('[data-tcs]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.state.updateCarSetup({ tcsLevel: Number(btn.dataset.tcs) });
-        this.render();
-      });
-    });
-
-    this.bodyEl.querySelectorAll('[data-gearcount]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const count = Number(btn.dataset.gearcount);
-        this.state.updateCarSetup({
-          gearCount: count,
-          gearRatios: createDefaultGearRatios(count),
-        });
-        this.render();
-      });
-    });
-
-    const updateGearLabels = () => {
-      const s = this.state.carSetup;
-      const vs = getVehicleVisualSpec(s.categoryId);
-      if (s.transmissionType === 'CVT') {
-        const elCvt = document.getElementById('val-cvt-top');
-        if (elCvt) {
-          const minR = getTransmissionById('CVT').minRatio || 0.58;
-          const kmh = Math.round(((s.revLimit / (minR * s.finalDrive)) * 2 * Math.PI * vs.wheelRadius * 60) / 1000);
-          elCvt.textContent = `オーバードライブ理論最高速: ${kmh} km/h`;
-        }
-        return;
-      }
-      for (let i = 0; i < s.gearCount; i++) {
-        const ratio = s.gearRatios[i];
-        const kmh = Math.round(((s.revLimit / (ratio * s.finalDrive)) * 2 * Math.PI * vs.wheelRadius * 60) / 1000);
-        const el = document.getElementById(`val-gear-${i}`);
-        if (el) el.textContent = `${ratio.toFixed(2)} (${kmh})`;
-      }
+    const onDown = (clientX) => {
+      this._previewDragging = true;
+      this._previewLastX = clientX;
+    };
+    const onMove = (clientX) => {
+      if (!this._previewDragging) return;
+      const dx = clientX - this._previewLastX;
+      this._previewLastX = clientX;
+      this._previewOrbit -= dx * 0.012;
+    };
+    const onUp = () => {
+      this._previewDragging = false;
     };
 
-    if (!isCvt) {
-      for (let i = 0; i < setup.gearCount; i++) {
-        this._bindSlider(
-          `sl-gear-${i}`,
-          `val-gear-${i}`,
-          (v) => {
-            const ratios = [...this.state.carSetup.gearRatios];
-            ratios[i] = Number(v);
-            this.state.updateCarSetup({ gearRatios: ratios });
-            updateGearLabels();
-          },
-          (v) => Number(v).toFixed(2)
-        );
-      }
-    }
+    stage.addEventListener('mousedown', (e) => onDown(e.clientX));
+    window.addEventListener('mousemove', (e) => onMove(e.clientX));
+    window.addEventListener('mouseup', onUp);
 
-    this._bindSlider(
-      'sl-final',
-      'val-final',
-      (v) => {
-        this.state.updateCarSetup({ finalDrive: Number(v) });
-        updateGearLabels();
-      },
-      (v) => Number(v).toFixed(2)
-    );
+    stage.addEventListener('touchstart', (e) => {
+      if (e.touches[0]) onDown(e.touches[0].clientX);
+    }, { passive: true });
+    stage.addEventListener('touchmove', (e) => {
+      if (e.touches[0]) onMove(e.touches[0].clientX);
+    }, { passive: true });
+    stage.addEventListener('touchend', onUp);
   }
 
-  _renderEngineTab(setup) {
+  _ensurePreviewInit() {
+    if (this._preview || !this.previewCanvas) return;
+    const renderer = new THREE.WebGLRenderer({
+      canvas: this.previewCanvas,
+      antialias: true,
+      alpha: true,
+      powerPreference: 'high-performance',
+    });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(36, 16 / 9, 0.1, 100);
+
+    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 0.95);
+    scene.add(hemi);
+
+    const keyLight = new THREE.DirectionalLight(0xffffff, 2.1);
+    keyLight.position.set(5, 8, 6);
+    scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight(0x60a5fa, 0.9);
+    rimLight.position.set(-6, 4, -5);
+    scene.add(rimLight);
+
+    // Subtle showroom turntable disc & ring
+    const floorGeo = new THREE.CircleGeometry(3.2, 48);
+    const floorMat = new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      roughness: 0.42,
+      metalness: 0.35,
+      transparent: true,
+      opacity: 0.85,
+    });
+    const floor = new THREE.Mesh(floorGeo, floorMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = -0.01;
+    scene.add(floor);
+
+    const ringGeo = new THREE.RingGeometry(2.75, 2.86, 48);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0x38d6ff,
+      transparent: true,
+      opacity: 0.38,
+      side: THREE.DoubleSide,
+    });
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.002;
+    scene.add(ring);
+
+    const carRoot = new THREE.Group();
+    const chassisGroup = new THREE.Group();
+    carRoot.add(chassisGroup);
+    scene.add(carRoot);
+
+    const wheels = {};
+    for (const key of WHEEL_KEYS) {
+      const pivot = new THREE.Group();
+      const camberGroup = new THREE.Group();
+      const spinGroup = new THREE.Group();
+      pivot.add(camberGroup);
+      camberGroup.add(spinGroup);
+      carRoot.add(pivot);
+      wheels[key] = { pivot, camberGroup, spinGroup, stationaryObj: null, spinObj: null };
+    }
+
+    this._preview = {
+      renderer,
+      scene,
+      camera,
+      carRoot,
+      chassisGroup,
+      bodyGroup: null,
+      bodyMaterial: null,
+      wheels,
+      builtCategoryId: null,
+      builtWheelId: null,
+      builtTireId: null,
+      visualSpec: getVehicleVisualSpec(this.state.carSetup.categoryId),
+    };
+  }
+
+  _resizePreview() {
+    if (!this._preview || !this.previewCanvas) return;
+    const stage = this.previewCanvas.parentElement;
+    const w = Math.max(120, stage?.clientWidth || 300);
+    const h = Math.max(90, stage?.clientHeight || 190);
+    this._preview.renderer.setSize(w, h, false);
+    this._preview.camera.aspect = w / h;
+    this._preview.camera.updateProjectionMatrix();
+  }
+
+  _syncPreviewVehicle(setup) {
+    if (!this._preview) return;
+    const pv = this._preview;
+    const catChanged = setup.categoryId !== pv.builtCategoryId;
+    const wheelChanged = setup.wheelId !== pv.builtWheelId;
+    const tireChanged = setup.tireId !== pv.builtTireId;
+
+    if (catChanged) {
+      if (pv.bodyGroup) {
+        pv.chassisGroup.remove(pv.bodyGroup);
+        disposeObject3D(pv.bodyGroup);
+      }
+      const built = buildVehicleBody(setup.categoryId, setup.bodyColor);
+      pv.bodyGroup = built.group;
+      pv.bodyMaterial = built.bodyMaterial;
+      pv.chassisGroup.add(pv.bodyGroup);
+      pv.builtCategoryId = setup.categoryId;
+      pv.visualSpec = getVehicleVisualSpec(setup.categoryId);
+    } else if (pv.bodyMaterial) {
+      pv.bodyMaterial.color.set(setup.bodyColor);
+    }
+
+    if (catChanged || wheelChanged || tireChanged) {
+      const spec = pv.visualSpec;
+      for (const key of WHEEL_KEYS) {
+        const w = pv.wheels[key];
+        if (w.stationaryObj) {
+          w.camberGroup.remove(w.stationaryObj);
+          disposeObject3D(w.stationaryObj);
+        }
+        if (w.spinObj) {
+          w.spinGroup.remove(w.spinObj);
+          disposeObject3D(w.spinObj);
+        }
+        const isFront = key === 'FL' || key === 'FR';
+        const side = key === 'FL' || key === 'RL' ? 1 : -1;
+        const width = isFront ? spec.frontTireWidth : spec.rearTireWidth;
+        const { stationaryGroup, spinGroup } = createWheelAssembly({
+          wheelId: setup.wheelId,
+          radius: spec.wheelRadius,
+          width,
+          side,
+          tireId: setup.tireId,
+        });
+        w.camberGroup.add(stationaryGroup);
+        w.spinGroup.add(spinGroup);
+        w.stationaryObj = stationaryGroup;
+        w.spinObj = spinGroup;
+      }
+      pv.builtWheelId = setup.wheelId;
+      pv.builtTireId = setup.tireId;
+    }
+
+    // Position wheels & apply live camber / toe alignment
+    const cat = getCategoryById(setup.categoryId);
+    const halfWb = cat.wheelbase * 0.5;
+    const halfTrk = cat.trackWidth * 0.5;
+    const baseY = pv.visualSpec.wheelRadius;
+    const fCam = THREE.MathUtils.degToRad(setup.frontCamberDeg);
+    const rCam = THREE.MathUtils.degToRad(setup.rearCamberDeg);
+    const fToe = THREE.MathUtils.degToRad(setup.frontToeDeg);
+    const rToe = THREE.MathUtils.degToRad(setup.rearToeDeg);
+
+    for (const key of WHEEL_KEYS) {
+      const w = pv.wheels[key];
+      const isFront = key === 'FL' || key === 'FR';
+      const side = key === 'FL' || key === 'RL' ? 1 : -1;
+      w.pivot.position.set(side * halfTrk, baseY, isFront ? halfWb : -halfWb);
+      w.pivot.rotation.y = -side * (isFront ? fToe : rToe);
+      w.camberGroup.rotation.z = -(isFront ? fCam : rCam) * side;
+    }
+  }
+
+  _startPreviewLoop() {
+    if (this._previewRaf) return;
+    let last = performance.now();
+    const tick = (now) => {
+      if (!this.isVisible || !this._preview) {
+        this._previewRaf = 0;
+        return;
+      }
+      const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
+      last = now;
+      if (!this._previewDragging) {
+        this._previewOrbit += dt * 0.28;
+      }
+      const pv = this._preview;
+      const radius = (pv.visualSpec?.chaseDist || 6.0) * 0.86;
+      const height = (pv.visualSpec?.chaseHeight || 2.1) * 0.82;
+      pv.camera.position.set(
+        Math.sin(this._previewOrbit) * radius,
+        height,
+        Math.cos(this._previewOrbit) * radius
+      );
+      pv.camera.lookAt(0, 0.58, 0);
+      pv.renderer.render(pv.scene, pv.camera);
+      this._previewRaf = requestAnimationFrame(tick);
+    };
+    this._previewRaf = requestAnimationFrame(tick);
+  }
+
+  _stopPreviewLoop() {
+    if (this._previewRaf) {
+      cancelAnimationFrame(this._previewRaf);
+      this._previewRaf = 0;
+    }
+  }
+
+  // ==================== LEFT 30%: OVERVIEW SUMMARY & DYNO ====================
+  _updateOverview() {
+    const setup = this.state.carSetup;
+    const cat = getCategoryById(setup.categoryId);
+    const tire = getTireById(setup.tireId);
+    const engine = getEngineById(setup.engineTypeId);
+    const layout = ENGINE_LAYOUTS.find((l) => l.id === setup.engineLayout) || ENGINE_LAYOUTS[0];
+    const dyno = computeEngineDynoCurve(setup);
+
+    const fPct = Math.round(layout.frontWeightRatio * 100);
+    const rPct = 100 - fPct;
+    if (this.elCatName) this.elCatName.textContent = cat.name;
+    if (this.elCatSub) {
+      this.elCatSub.textContent = `${cat.en} · ${cat.baseMass.toLocaleString()} kg · ${fPct}:${rPct}`;
+    }
+
+    const dfF = Math.min(setup.downforceFront, cat.maxDownforceSetting);
+    const dfR = Math.min(setup.downforceRear, cat.maxDownforceSetting);
+    const driveCode = getDriveCode(setup);
+    const txType = setup.transmissionType || 'SCT';
+    const isCvt = txType === 'CVT';
+    const driveLine = isCvt
+      ? `${driveCode} / CVT`
+      : `${driveCode} / ${txType}-${setup.shiftMode} / ${setup.gearCount}速`;
+
+    const asp = setup.aspiration || 'NA';
+    const turboType = setup.turboType || 'mid';
+    const boostBar = asp === 'NA' ? 0 : (setup.boostBar || 0);
+    if (this.elDynoAsp) {
+      this.elDynoAsp.textContent =
+        asp === 'NA'
+          ? 'NA'
+          : asp === 'SC'
+            ? `SC ${boostBar.toFixed(2)} bar`
+            : `TB ${getTurboById(turboType).name.replace('ターボ', '')} ${boostBar.toFixed(2)} bar`;
+    }
+
+    const brakePct = Math.round(setup.brakePowerPct ?? 100);
+    const fmtToe = (deg) => `${deg >= 0 ? '+' : ''}${deg.toFixed(2)}°`;
+    const fmtCam = (deg) => `${deg.toFixed(1)}°`;
+
+    const kvRow = (key, val) => `
+      <div class="garage-sum-kv">
+        <span class="garage-sum-key">${key}</span>
+        <span class="garage-sum-colon">:</span>
+        <span class="garage-sum-val">${val}</span>
+      </div>`;
+
+    if (this.elSummary) {
+      this.elSummary.innerHTML = `
+        <div class="garage-sum-group">
+          <div class="garage-sum-title">タイヤ・空力</div>
+          ${kvRow('タイヤ', `${tire.code} | DF ${dfF}/${dfR}`)}
+        </div>
+
+        <div class="garage-sum-group">
+          <div class="garage-sum-title">駆動系・ギア</div>
+          <div class="garage-sum-slash">${driveLine}</div>
+        </div>
+
+        <div class="garage-sum-group">
+          <div class="garage-sum-title">エンジン</div>
+          ${kvRow('馬力', `${Math.round(dyno.peakPowerPS)}ps@${dyno.peakPowerRpm}rpm`)}
+          ${kvRow('トルク', `${dyno.peakTorqueKgfm.toFixed(1)}kgf･m@${dyno.peakTorqueRpm}rpm`)}
+          <div class="garage-sum-slash">${engine.name} / ${asp}</div>
+        </div>
+
+        <div class="garage-sum-group">
+          <div class="garage-sum-title">足回り・ブレーキ</div>
+          ${kvRow('制動力倍率', `${brakePct}%`)}
+          ${kvRow('固有振動数', `${setup.frontFreqHz.toFixed(1)}Hz / ${setup.rearFreqHz.toFixed(1)}Hz`)}
+          ${kvRow('トー角', `${fmtToe(setup.frontToeDeg)} / ${fmtToe(setup.rearToeDeg)}`)}
+          ${kvRow('キャンバー角', `${fmtCam(setup.frontCamberDeg)} / ${fmtCam(setup.rearCamberDeg)}`)}
+        </div>
+      `;
+    }
+
+    this._syncPreviewVehicle(setup);
+    this._drawEngineDynoChart(setup, dyno);
+  }
+
+  // ==================== RIGHT 70%: PARTITIONED SETTINGS LIST ====================
+  render() {
+    this._updateOverview();
+    const setup = this.state.carSetup;
+    const scrollTop = this.bodyEl ? this.bodyEl.scrollTop : 0;
+
+    const cat = getCategoryById(setup.categoryId);
+    const wheel = WHEEL_DESIGNS.find((w) => w.id === setup.wheelId) || WHEEL_DESIGNS[0];
+    const colorPreset = BODY_COLOR_PRESETS.find((c) => c.hex.toLowerCase() === setup.bodyColor.toLowerCase());
+    const tire = getTireById(setup.tireId);
+    const drive = DRIVETRAINS.find((d) => d.id === setup.drivetrain) || DRIVETRAINS[0];
+    const txType = setup.transmissionType || 'SCT';
+    const isCvt = txType === 'CVT';
+    const tcs = TCS_LEVELS.find((t) => t.level === (setup.tcsLevel ?? 2)) || TCS_LEVELS[2];
+    const layout = ENGINE_LAYOUTS.find((l) => l.id === setup.engineLayout) || ENGINE_LAYOUTS[0];
     const engine = getEngineById(setup.engineTypeId);
     const asp = setup.aspiration || 'NA';
     const turboType = setup.turboType || 'mid';
     const maxBoostBar = getMaxBoostBar(asp, turboType);
     const curBoostBar = asp === 'NA' ? 0 : Math.min(maxBoostBar, Math.max(0.2, setup.boostBar ?? getDefaultBoostBar(asp, turboType)));
-    const dyno = computeEngineDynoCurve(setup);
-    const aspBadgeText =
+    const dfF = Math.min(setup.downforceFront, cat.maxDownforceSetting);
+    const dfR = Math.min(setup.downforceRear, cat.maxDownforceSetting);
+    const brakePct = Math.round(setup.brakePowerPct ?? 100);
+    const fmtToe = (deg) => `${deg >= 0 ? '+' : ''}${deg.toFixed(2)}°`;
+
+    const aspValueText =
       asp === 'NA'
-        ? 'NA · 0.00 bar'
+        ? 'NA (自然吸気)'
         : asp === 'SC'
           ? `SC · ${curBoostBar.toFixed(2)} bar`
-          : `TB ${getTurboById(turboType).name.replace('ターボ', '')} · ${curBoostBar.toFixed(2)} bar`;
+          : `TB (${getTurboById(turboType).name.replace('ターボ', '')}) · ${curBoostBar.toFixed(2)} bar`;
 
-    this.bodyEl.innerHTML = `
-      <div class="garage-section">
-        <div class="garage-section-title"><span>エンジン搭載レイアウト（前後重量配分へ動的反映）</span></div>
-        <div class="option-grid-3">
-          ${ENGINE_LAYOUTS.map(
-            (l) => `
-            <button class="choice-btn ${l.id === setup.engineLayout ? 'active' : ''}" data-layout="${l.id}">
-              <strong>${l.name}</strong>
-              <small>前後配分 ${Math.round(l.frontWeightRatio * 100)}:${100 - Math.round(l.frontWeightRatio * 100)}</small>
-            </button>`
-          ).join('')}
-        </div>
-      </div>
+    const partitions = [
+      {
+        title: '車種・外観 / VEHICLE & APPEARANCE',
+        items: [
+          { id: 'category', label: '車種カテゴリー', valueHtml: `${cat.name}` },
+          { id: 'wheel', label: 'ホイールデザイン', valueHtml: `${wheel.name}` },
+          {
+            id: 'bodyColor',
+            label: 'ボディカラー',
+            valueHtml: `<span class="garage-color-chip" style="background:${setup.bodyColor}"></span><span>${colorPreset ? colorPreset.name : setup.bodyColor.toUpperCase()}</span>`,
+          },
+        ],
+      },
+      {
+        title: 'タイヤ・空力 / TIRES & AERO',
+        items: [
+          { id: 'tire', label: 'タイヤ種類', valueHtml: `[${tire.code}] ${tire.name}` },
+          { id: 'downforce', label: 'ダウンフォース (F / R)', valueHtml: `${dfF} / ${dfR}` },
+        ],
+      },
+      {
+        title: '駆動系・ギア / DRIVETRAIN & GEARBOX',
+        items: [
+          { id: 'drivetrain', label: '駆動方式', valueHtml: `${drive.name}` },
+          { id: 'transmission', label: 'トランスミッション形式', valueHtml: `${txType}` },
+          ...(!isCvt
+            ? [
+                { id: 'shiftMode', label: 'シフト操作方式', valueHtml: `${setup.shiftMode}` },
+                { id: 'gearCount', label: 'トランスミッション段数', valueHtml: `${setup.gearCount}速` },
+              ]
+            : []),
+          { id: 'gearRatios', label: isCvt ? 'CVT ファイナルギア比' : 'ギア比・ファイナルギア比', valueHtml: `Final ${setup.finalDrive.toFixed(2)}` },
+          { id: 'tcs', label: 'トラクションコントロール (TCS)', valueHtml: `${tcs.label} (${tcs.short})` },
+        ],
+      },
+      {
+        title: 'エンジン / ENGINE',
+        items: [
+          { id: 'engineLayout', label: 'エンジン搭載レイアウト', valueHtml: `${layout.name}` },
+          { id: 'engineType', label: 'エンジン形式', valueHtml: `[${engine.id}] ${engine.name}` },
+          { id: 'aspiration', label: '吸気形式・過給器', valueHtml: aspValueText },
+          { id: 'revLimit', label: 'レブリミット', valueHtml: `${Math.min(setup.revLimit, engine.maxRevLimit).toLocaleString()} rpm` },
+          { id: 'maxTorque', label: 'ベース最大トルク (NA基準)', valueHtml: `${setup.maxTorque} kgf･m` },
+        ],
+      },
+      {
+        title: '足回り・ブレーキ / SUSPENSION & BRAKES',
+        items: [
+          { id: 'brakePower', label: '制動力倍率', valueHtml: `${brakePct}%` },
+          { id: 'springFreq', label: '固有振動数 (F / R)', valueHtml: `${setup.frontFreqHz.toFixed(1)}Hz / ${setup.rearFreqHz.toFixed(1)}Hz` },
+          { id: 'toe', label: 'トー角 (F / R)', valueHtml: `${fmtToe(setup.frontToeDeg)} / ${fmtToe(setup.rearToeDeg)}` },
+          { id: 'camber', label: 'キャンバー角 (F / R)', valueHtml: `${setup.frontCamberDeg.toFixed(1)}° / ${setup.rearCamberDeg.toFixed(1)}°` },
+        ],
+      },
+    ];
 
-      <div class="garage-section">
-        <div class="garage-section-title">
-          <span>エンジン形式（全14種）</span>
-          <small>1気筒排気量が大きいほど低回転型: 直列=水平対向(500cc) ＜ ロータリー(654cc) ＜ V型(750cc) ＜ W型(900cc)</small>
+    this.bodyEl.innerHTML = partitions
+      .map(
+        (part) => `
+      <div class="garage-partition">
+        <div class="garage-partition-header">
+          <span class="garage-partition-title">${part.title}</span>
+          <span class="garage-partition-line"></span>
         </div>
-        <div class="option-grid-3">
-          ${ENGINE_TYPES.map(
-            (e) => `
-            <button class="choice-btn ${e.id === setup.engineTypeId ? 'active' : ''}" data-engine="${e.id}">
-              <strong>[${e.id}] ${e.name}</strong>
-              <small>${(e.totalDispCC / 1000).toFixed(2)}L (${e.dispPerCyl}cc/気筒) · 上限 ${e.maxRevLimit.toLocaleString()} rpm</small>
-            </button>`
-          ).join('')}
-        </div>
-      </div>
+        ${part.items
+          .map((item) => {
+            const isOpen = this.openItemId === item.id;
+            return `
+            <div class="garage-setting-item${isOpen ? ' open' : ''}" data-item-wrap="${item.id}">
+              <button type="button" class="garage-setting-row" data-toggle-item="${item.id}">
+                <span class="garage-setting-label">${item.label}</span>
+                <span class="garage-setting-right">
+                  <span class="garage-setting-value" id="item-val-${item.id}">${item.valueHtml}</span>
+                  <span class="garage-setting-chevron">▾</span>
+                </span>
+              </button>
+              ${isOpen ? `<div class="garage-setting-dropdown">${this._renderDropdownContent(item.id, setup)}</div>` : ''}
+            </div>`;
+          })
+          .join('')}
+      </div>`
+      )
+      .join('');
 
-      <div class="garage-section">
-        <div class="garage-section-title">
-          <span>吸気形式 &amp; 過給器（NA / TB / SC）</span>
-          <small>吸気形式ごとにトルク曲線・過給レスポンス・エンジン音が変化</small>
-        </div>
-        <div class="option-grid-3">
-          ${ASPIRATION_TYPES.map(
-            (a) => `
-            <button class="choice-btn ${a.id === asp ? 'active' : ''}" data-aspiration="${a.id}">
-              <strong>${a.name}</strong>
-              <small>${a.desc}</small>
-            </button>`
-          ).join('')}
-        </div>
+    this.bodyEl.scrollTop = scrollTop;
+    this._bindSettingEvents(setup);
+  }
 
-        ${
-          asp === 'TB'
-            ? `
-        <div style="margin-top:10px;">
-          <div class="garage-section-title" style="margin-bottom:6px;font-size:0.8rem;">
-            <span>ターボチャージャー特性（高回転型ほど最大ブースト圧アップ）</span>
-            <small>低回転型 1.20 / 中回転型 2.00 / 高回転型 3.00 bar</small>
+  _renderDropdownContent(itemId, setup) {
+    const cat = getCategoryById(setup.categoryId);
+    const maxDf = cat.maxDownforceSetting;
+    const engine = getEngineById(setup.engineTypeId);
+    const txType = setup.transmissionType || 'SCT';
+    const isCvt = txType === 'CVT';
+    const vSpec = getVehicleVisualSpec(setup.categoryId);
+    const layout = ENGINE_LAYOUTS.find((l) => l.id === setup.engineLayout) || ENGINE_LAYOUTS[0];
+
+    switch (itemId) {
+      case 'category':
+        return `
+          <div class="garage-dropdown-subhead">
+            <span>車種ごとにチューニング設定が自動保存されます</span>
           </div>
           <div class="option-grid-3">
-            ${TURBO_TYPES.map(
+            ${VEHICLE_CATEGORIES.map((v) => {
+              const saved = this.state.carSetupsByCategory?.[v.id] || createDefaultCarSetup(v.id);
+              return `
+              <button type="button" class="choice-btn ${v.id === setup.categoryId ? 'active' : ''}" data-category="${v.id}">
+                <strong>${v.name}</strong>
+                <small>${v.en} · ${v.baseMass}kg · ${saved.engineTypeId} ${saved.aspiration || 'NA'}</small>
+              </button>`;
+            }).join('')}
+          </div>`;
+
+      case 'wheel':
+        return `
+          <div class="option-grid-5">
+            ${WHEEL_DESIGNS.map(
+              (w) => `
+              <button type="button" class="choice-btn ${w.id === setup.wheelId ? 'active' : ''}" data-wheel="${w.id}">
+                <strong>${w.name}</strong>
+                <small>${w.spokes} Spokes</small>
+              </button>`
+            ).join('')}
+          </div>`;
+
+      case 'bodyColor':
+        return `
+          <div class="color-swatches">
+            ${BODY_COLOR_PRESETS.map(
+              (c) => `
+              <button type="button" class="color-swatch ${c.hex.toLowerCase() === setup.bodyColor.toLowerCase() ? 'active' : ''}"
+                title="${c.name}" style="background:${c.hex}" data-color="${c.hex}"></button>`
+            ).join('')}
+            <label class="color-picker-wrap">
+              カスタム色:
+              <input type="color" id="garage-custom-color" value="${setup.bodyColor}" />
+            </label>
+          </div>`;
+
+      case 'tire':
+        return `
+          <div class="option-grid-2">
+            ${TIRE_TYPES.map(
               (t) => `
-              <button class="choice-btn ${t.id === turboType ? 'active' : ''}" data-turbotype="${t.id}">
-                <strong>${t.name}</strong>
-                <small>${t.desc}</small>
+              <button type="button" class="choice-btn ${t.id === setup.tireId ? 'active' : ''}" data-tire="${t.id}">
+                <strong>[${t.code}] ${t.name}</strong>
+                <small>DRY μ:${t.grip.toFixed(2)} · WET μ:${t.wetGrip.toFixed(2)} · 適正:${t.optTempMin}-${t.optTempMax}°C</small>
+              </button>`
+            ).join('')}
+          </div>`;
+
+      case 'downforce': {
+        const dfF = Math.min(setup.downforceFront, maxDf);
+        const dfR = Math.min(setup.downforceRear, maxDf);
+        return `
+          <div class="garage-dropdown-subhead">
+            <span>速度²に比例 / ドラッグ連動</span>
+            <strong>上限 ${maxDf}${cat.fanSuctionN ? ` · ファン吸引 +${Math.round(cat.fanSuctionN / 9.80665).toLocaleString()} kgf` : ''}</strong>
+          </div>
+          <div class="slider-row">
+            <span>フロント DF</span>
+            <input type="range" id="sl-df-f" min="0" max="${maxDf}" step="5" value="${dfF}" />
+            <span class="slider-val" id="val-df-f">${dfF}</span>
+          </div>
+          <div class="slider-row">
+            <span>リア DF</span>
+            <input type="range" id="sl-df-r" min="0" max="${maxDf}" step="5" value="${dfR}" />
+            <span class="slider-val" id="val-df-r">${dfR}</span>
+          </div>`;
+      }
+
+      case 'drivetrain':
+        return `
+          <div class="option-grid-3">
+            ${DRIVETRAINS.map(
+              (d) => `
+              <button type="button" class="choice-btn ${d.id === setup.drivetrain ? 'active' : ''}" data-drive="${d.id}">
+                <strong>${d.name}</strong>
+              </button>`
+            ).join('')}
+          </div>`;
+
+      case 'transmission':
+        return `
+          <div class="option-grid-3">
+            ${TRANSMISSION_TYPES.map(
+              (tx) => `
+              <button type="button" class="choice-btn ${tx.id === txType ? 'active' : ''}" data-txtype="${tx.id}">
+                <strong>${tx.name}</strong>
+                <small>${tx.desc}</small>
+              </button>`
+            ).join('')}
+          </div>`;
+
+      case 'shiftMode':
+        return `
+          <div class="garage-dropdown-subhead">
+            <span>${txType === 'SCT' ? 'シフト時 0.22秒 の変速ラグ発生' : 'シフト時 0.035秒 の超高速シームレス変速'}</span>
+          </div>
+          <div class="option-grid-2">
+            <button type="button" class="choice-btn ${setup.shiftMode === 'MT' ? 'active' : ''}" data-shift="MT">
+              <strong>MT（マニュアル）</strong><small>任意タイミングでシフト操作</small>
+            </button>
+            <button type="button" class="choice-btn ${setup.shiftMode === 'AT' ? 'active' : ''}" data-shift="AT">
+              <strong>AT（オートマチック）</strong><small>回転数に応じて自動変速</small>
+            </button>
+          </div>`;
+
+      case 'gearCount':
+        return `
+          <div class="option-grid-5">
+            ${[4, 5, 6, 7, 8]
+              .map(
+                (n) => `
+              <button type="button" class="choice-btn ${n === setup.gearCount ? 'active' : ''}" data-gearcount="${n}">
+                <strong>${n} 速</strong>
+              </button>`
+              )
+              .join('')}
+          </div>`;
+
+      case 'gearRatios': {
+        if (isCvt) {
+          const txSpec = getTransmissionById('CVT');
+          const cvtTopKmh = Math.round(
+            ((setup.revLimit / ((txSpec.minRatio || 0.58) * setup.finalDrive)) * 2 * Math.PI * vSpec.wheelRadius * 60) / 1000
+          );
+          return `
+            <div class="garage-dropdown-subhead">
+              <span>CVT 無段変速ファイナル調整</span>
+              <strong id="val-cvt-top">理論最高速: ${cvtTopKmh} km/h</strong>
+            </div>
+            <div class="slider-row">
+              <span>ファイナルギア比</span>
+              <input type="range" id="sl-final" min="2.20" max="5.80" step="0.05" value="${setup.finalDrive.toFixed(2)}" />
+              <span class="slider-val" id="val-final">${setup.finalDrive.toFixed(2)}</span>
+            </div>`;
+        }
+        return `
+          <div class="garage-dropdown-subhead">
+            <span>各ギア右側にレブリミット時の理論最高速 (km/h) を表示</span>
+          </div>
+          ${setup.gearRatios
+            .slice(0, setup.gearCount)
+            .map((ratio, i) => {
+              const kmh = Math.round(
+                ((setup.revLimit / (ratio * setup.finalDrive)) * 2 * Math.PI * vSpec.wheelRadius * 60) / 1000
+              );
+              return `
+              <div class="slider-row">
+                <span>${i + 1} 速ギア比</span>
+                <input type="range" id="sl-gear-${i}" min="0.55" max="4.80" step="0.02" value="${ratio.toFixed(2)}" />
+                <span class="slider-val" id="val-gear-${i}">${ratio.toFixed(2)} (${kmh})</span>
+              </div>`;
+            })
+            .join('')}
+          <div class="slider-row" style="border-top:1px solid rgba(255,255,255,0.1);margin-top:4px;padding-top:8px;">
+            <span>ファイナルギア比</span>
+            <input type="range" id="sl-final" min="2.20" max="5.80" step="0.05" value="${setup.finalDrive.toFixed(2)}" />
+            <span class="slider-val" id="val-final">${setup.finalDrive.toFixed(2)}</span>
+          </div>`;
+      }
+
+      case 'tcs':
+        return `
+          <div class="garage-dropdown-subhead">
+            <span>走行中もキー操作 (初期: T) で即時切替可能</span>
+          </div>
+          <div class="option-grid-6">
+            ${TCS_LEVELS.map(
+              (t) => `
+              <button type="button" class="choice-btn ${t.level === (setup.tcsLevel ?? 2) ? 'active' : ''}" data-tcs="${t.level}">
+                <strong>${t.label}</strong>
+                <small>${t.short}</small>
+              </button>`
+            ).join('')}
+          </div>`;
+
+      case 'engineLayout':
+        return `
+          <div class="option-grid-3">
+            ${ENGINE_LAYOUTS.map(
+              (l) => `
+              <button type="button" class="choice-btn ${l.id === setup.engineLayout ? 'active' : ''}" data-layout="${l.id}">
+                <strong>${l.name}</strong>
+                <small>前後配分 ${Math.round(l.frontWeightRatio * 100)}:${100 - Math.round(l.frontWeightRatio * 100)}</small>
+              </button>`
+            ).join('')}
+          </div>`;
+
+      case 'engineType':
+        return `
+          <div class="option-grid-3">
+            ${ENGINE_TYPES.map(
+              (e) => `
+              <button type="button" class="choice-btn ${e.id === setup.engineTypeId ? 'active' : ''}" data-engine="${e.id}">
+                <strong>[${e.id}] ${e.name}</strong>
+                <small>${(e.totalDispCC / 1000).toFixed(2)}L · 上限 ${e.maxRevLimit.toLocaleString()} rpm</small>
+              </button>`
+            ).join('')}
+          </div>`;
+
+      case 'aspiration': {
+        const asp = setup.aspiration || 'NA';
+        const turboType = setup.turboType || 'mid';
+        const maxBoostBar = getMaxBoostBar(asp, turboType);
+        const curBoostBar = asp === 'NA' ? 0 : Math.min(maxBoostBar, Math.max(0.2, setup.boostBar ?? getDefaultBoostBar(asp, turboType)));
+        return `
+          <div class="option-grid-3">
+            ${ASPIRATION_TYPES.map(
+              (a) => `
+              <button type="button" class="choice-btn ${a.id === asp ? 'active' : ''}" data-aspiration="${a.id}">
+                <strong>${a.name}</strong>
+                <small>${a.desc}</small>
               </button>`
             ).join('')}
           </div>
-        </div>`
-            : ''
-        }
-
-        ${
-          asp !== 'NA'
-            ? `
-        <div class="slider-row" style="margin-top:8px;border-top:1px solid rgba(255,255,255,0.08);padding-top:10px;">
-          <span>ブースト圧（上限 ${maxBoostBar.toFixed(2)} bar）</span>
-          <input type="range" id="sl-boost" min="0.20" max="${maxBoostBar.toFixed(2)}" step="0.05" value="${curBoostBar.toFixed(2)}" />
-          <span class="slider-val" id="val-boost">${curBoostBar.toFixed(2)} bar</span>
-        </div>`
-            : `<div class="aspiration-note">自然吸気（NA）：過給なし（0.00 bar）。ラグゼロのダイレクトな吹け上がりと澄んだ吸排気サウンドを発揮します。</div>`
-        }
-      </div>
-
-      <div class="garage-section">
-        <div class="garage-section-title">
-          <span>出力チューニング &amp; エンジン出力曲線</span>
-          <div style="display:flex;align-items:center;gap:12px;">
-            <button id="btn-garage-rev-test" class="gt-btn-sm gt-btn-accent" style="padding:4px 12px;font-size:0.8rem;">🔊 空ぶかし試聴 / REV TEST</button>
-          </div>
-        </div>
-        <div class="slider-row">
-          <span>レブリミット</span>
-          <input type="range" id="sl-revlimit" min="5000" max="${engine.maxRevLimit}" step="100" value="${Math.min(setup.revLimit, engine.maxRevLimit)}" />
-          <span class="slider-val" id="val-revlimit">${Math.min(setup.revLimit, engine.maxRevLimit)} rpm</span>
-        </div>
-        <div class="slider-row">
-          <span>ベース最大トルク（NA基準）</span>
-          <input type="range" id="sl-torque" min="${engine.minTorqueLimit}" max="${engine.maxTorqueLimit}" step="1" value="${Math.min(Math.max(setup.maxTorque, engine.minTorqueLimit), engine.maxTorqueLimit)}" />
-          <span class="slider-val" id="val-torque">${setup.maxTorque} kgf·m</span>
-        </div>
-
-        <div class="dyno-panel">
-          <div class="dyno-peaks-row">
-            <div class="dyno-peak-chip">
-              <span class="dyno-dot ps"></span>
-              <span>最高出力</span>
-              <strong class="dyno-peak-val ps" id="dyno-peak-ps">${Math.round(dyno.peakPowerPS).toLocaleString()} PS</strong>
-              <span class="dyno-peak-rpm" id="dyno-peak-ps-rpm">@ ${dyno.peakPowerRpm.toLocaleString()} rpm</span>
+          ${
+            asp === 'TB'
+              ? `
+            <div class="garage-dropdown-subhead" style="margin-top:4px;">
+              <span>ターボチャージャー特性</span>
+              <strong>低 1.20 / 中 2.00 / 高 3.00 bar</strong>
             </div>
-            <div class="dyno-peak-chip">
-              <span class="dyno-dot tq"></span>
-              <span>最大トルク</span>
-              <strong class="dyno-peak-val tq" id="dyno-peak-tq">${dyno.peakTorqueKgfm.toFixed(1)} kgf·m</strong>
-              <span class="dyno-peak-rpm" id="dyno-peak-tq-rpm">@ ${dyno.peakTorqueRpm.toLocaleString()} rpm</span>
-            </div>
-            <span class="dyno-boost-badge" id="dyno-boost-badge">${aspBadgeText}</span>
-          </div>
-          <div class="dyno-canvas-wrap">
-            <canvas id="garage-dyno-canvas" width="760" height="220"></canvas>
-          </div>
-        </div>
-      </div>
-    `;
-
-    this._drawEngineDynoChart(setup, dyno);
-
-    this.bodyEl.querySelectorAll('[data-layout]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.state.updateCarSetup({ engineLayout: btn.dataset.layout });
-        this.render();
-      });
-    });
-
-    this.bodyEl.querySelectorAll('[data-engine]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const nextEng = getEngineById(btn.dataset.engine);
-        this.state.updateCarSetup({
-          engineTypeId: nextEng.id,
-          revLimit: nextEng.defaultRevLimit,
-          maxTorque: nextEng.defaultTorque,
-        });
-        this.render();
-      });
-    });
-
-    this.bodyEl.querySelectorAll('[data-aspiration]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const nextAsp = btn.dataset.aspiration;
-        const curTurbo = this.state.carSetup.turboType || 'mid';
-        const nextBoost = nextAsp === 'NA' ? 0 : getDefaultBoostBar(nextAsp, curTurbo);
-        this.state.updateCarSetup({
-          aspiration: nextAsp,
-          boostBar: nextBoost,
-        });
-        this.render();
-      });
-    });
-
-    this.bodyEl.querySelectorAll('[data-turbotype]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const nextTurbo = btn.dataset.turbotype;
-        const tbSpec = getTurboById(nextTurbo);
-        const curBoost = this.state.carSetup.boostBar || tbSpec.defaultBoostBar;
-        const nextBoost = Math.min(tbSpec.maxBoostBar, Math.max(0.2, Math.min(curBoost, tbSpec.maxBoostBar)));
-        this.state.updateCarSetup({
-          aspiration: 'TB',
-          turboType: nextTurbo,
-          boostBar: Math.round((curBoost > tbSpec.maxBoostBar ? tbSpec.maxBoostBar : tbSpec.defaultBoostBar) * 20) / 20 || nextBoost,
-        });
-        this.render();
-      });
-    });
-
-    const revTestBtn = document.getElementById('btn-garage-rev-test');
-    if (revTestBtn && this.onPreviewRev) {
-      revTestBtn.addEventListener('click', () => {
-        const s = this.state.carSetup;
-        this.onPreviewRev(s.engineTypeId, s.revLimit, s);
-      });
-    }
-
-    const updateDynoPreview = () => {
-      const s = this.state.carSetup;
-      const nextDyno = computeEngineDynoCurve(s);
-      const elPs = document.getElementById('dyno-peak-ps');
-      const elPsRpm = document.getElementById('dyno-peak-ps-rpm');
-      const elTq = document.getElementById('dyno-peak-tq');
-      const elTqRpm = document.getElementById('dyno-peak-tq-rpm');
-      const elBadge = document.getElementById('dyno-boost-badge');
-      if (elPs) elPs.textContent = `${Math.round(nextDyno.peakPowerPS).toLocaleString()} PS`;
-      if (elPsRpm) elPsRpm.textContent = `@ ${nextDyno.peakPowerRpm.toLocaleString()} rpm`;
-      if (elTq) elTq.textContent = `${nextDyno.peakTorqueKgfm.toFixed(1)} kgf·m`;
-      if (elTqRpm) elTqRpm.textContent = `@ ${nextDyno.peakTorqueRpm.toLocaleString()} rpm`;
-      if (elBadge) {
-        const a = s.aspiration || 'NA';
-        elBadge.textContent =
-          a === 'NA'
-            ? 'NA · 0.00 bar'
-            : a === 'SC'
-              ? `SC · ${(s.boostBar || 0).toFixed(2)} bar`
-              : `TB ${getTurboById(s.turboType).name.replace('ターボ', '')} · ${(s.boostBar || 0).toFixed(2)} bar`;
+            <div class="option-grid-3">
+              ${TURBO_TYPES.map(
+                (t) => `
+                <button type="button" class="choice-btn ${t.id === turboType ? 'active' : ''}" data-turbotype="${t.id}">
+                  <strong>${t.name}</strong>
+                  <small>${t.desc}</small>
+                </button>`
+              ).join('')}
+            </div>`
+              : ''
+          }
+          ${
+            asp !== 'NA'
+              ? `
+            <div class="slider-row" style="border-top:1px solid rgba(255,255,255,0.08);padding-top:8px;">
+              <span>ブースト圧 (上限 ${maxBoostBar.toFixed(2)} bar)</span>
+              <input type="range" id="sl-boost" min="0.20" max="${maxBoostBar.toFixed(2)}" step="0.05" value="${curBoostBar.toFixed(2)}" />
+              <span class="slider-val" id="val-boost">${curBoostBar.toFixed(2)} bar</span>
+            </div>`
+              : `<div class="aspiration-note">自然吸気（NA）：過給なし（0.00 bar）。ラグゼロのダイレクトなレスポンス。</div>`
+          }`;
       }
-      this._drawEngineDynoChart(s, nextDyno);
-      this._updateHeaderStats();
-    };
 
-    if (asp !== 'NA') {
-      this._bindSlider(
-        'sl-boost',
-        'val-boost',
-        (v) => {
-          this.state.updateCarSetup({ boostBar: Number(v) });
-          updateDynoPreview();
-        },
-        (v) => `${Number(v).toFixed(2)} bar`
-      );
+      case 'revLimit': {
+        const revVal = Math.min(setup.revLimit, engine.maxRevLimit);
+        return `
+          <div class="slider-row">
+            <span>レブリミット</span>
+            <input type="range" id="sl-revlimit" min="5000" max="${engine.maxRevLimit}" step="100" value="${revVal}" />
+            <span class="slider-val" id="val-revlimit">${revVal.toLocaleString()} rpm</span>
+          </div>`;
+      }
+
+      case 'maxTorque': {
+        const tqVal = Math.min(Math.max(setup.maxTorque, engine.minTorqueLimit), engine.maxTorqueLimit);
+        return `
+          <div class="slider-row">
+            <span>ベース最大トルク</span>
+            <input type="range" id="sl-torque" min="${engine.minTorqueLimit}" max="${engine.maxTorqueLimit}" step="1" value="${tqVal}" />
+            <span class="slider-val" id="val-torque">${tqVal} kgf･m</span>
+          </div>`;
+      }
+
+      case 'brakePower': {
+        const brakePct = Math.round(setup.brakePowerPct ?? 100);
+        const calcBrakeNm = (pct) => Math.round(cat.baseMass * (cat.brakeTorquePerKg || 4.4) * (pct / 100));
+        return `
+          <div class="garage-dropdown-subhead">
+            <span>制動力調整 (50%〜200%)</span>
+            <strong id="garage-brake-torque-preview">最大制動トルク: ${calcBrakeNm(brakePct).toLocaleString()} N·m</strong>
+          </div>
+          <div class="slider-row">
+            <span>制動力倍率</span>
+            <input type="range" id="sl-brake-pct" min="50" max="200" step="5" value="${brakePct}" />
+            <span class="slider-val" id="val-brake-pct">${brakePct}%</span>
+          </div>`;
+      }
+
+      case 'springFreq': {
+        const calcNmm = (freq, ratio) => {
+          const mCorner = (cat.baseMass * ratio) / 2;
+          const kNm = mCorner * (2 * Math.PI * freq) ** 2;
+          return (kNm / 1000).toFixed(1);
+        };
+        return `
+          <div class="garage-dropdown-subhead">
+            <span>サスペンション固有振動数 (Hz)</span>
+            <strong id="garage-spring-rate-preview">算出バネ定数: F ${calcNmm(setup.frontFreqHz, layout.frontWeightRatio)} / R ${calcNmm(setup.rearFreqHz, 1 - layout.frontWeightRatio)} N/mm</strong>
+          </div>
+          <div class="slider-row">
+            <span>フロント固有振動数</span>
+            <input type="range" id="sl-freq-f" min="1.2" max="5.5" step="0.1" value="${setup.frontFreqHz.toFixed(1)}" />
+            <span class="slider-val" id="val-freq-f">${setup.frontFreqHz.toFixed(1)} Hz</span>
+          </div>
+          <div class="slider-row">
+            <span>リア固有振動数</span>
+            <input type="range" id="sl-freq-r" min="1.2" max="5.5" step="0.1" value="${setup.rearFreqHz.toFixed(1)}" />
+            <span class="slider-val" id="val-freq-r">${setup.rearFreqHz.toFixed(1)} Hz</span>
+          </div>`;
+      }
+
+      case 'toe':
+        return `
+          <div class="slider-row">
+            <span>フロント トー角 (-OUT / +IN)</span>
+            <input type="range" id="sl-toe-f" min="-1.00" max="1.00" step="0.05" value="${setup.frontToeDeg.toFixed(2)}" />
+            <span class="slider-val" id="val-toe-f">${setup.frontToeDeg >= 0 ? '+' : ''}${setup.frontToeDeg.toFixed(2)}°</span>
+          </div>
+          <div class="slider-row">
+            <span>リア トー角 (-OUT / +IN)</span>
+            <input type="range" id="sl-toe-r" min="-1.00" max="1.00" step="0.05" value="${setup.rearToeDeg.toFixed(2)}" />
+            <span class="slider-val" id="val-toe-r">${setup.rearToeDeg >= 0 ? '+' : ''}${setup.rearToeDeg.toFixed(2)}°</span>
+          </div>`;
+
+      case 'camber':
+        return `
+          <div class="slider-row">
+            <span>フロント キャンバー角</span>
+            <input type="range" id="sl-cam-f" min="-6.0" max="1.0" step="0.1" value="${setup.frontCamberDeg.toFixed(1)}" />
+            <span class="slider-val" id="val-cam-f">${setup.frontCamberDeg.toFixed(1)}°</span>
+          </div>
+          <div class="slider-row">
+            <span>リア キャンバー角</span>
+            <input type="range" id="sl-cam-r" min="-6.0" max="1.0" step="0.1" value="${setup.rearCamberDeg.toFixed(1)}" />
+            <span class="slider-val" id="val-cam-r">${setup.rearCamberDeg.toFixed(1)}°</span>
+          </div>`;
+
+      default:
+        return '';
     }
-
-    this._bindSlider(
-      'sl-revlimit',
-      'val-revlimit',
-      (v) => {
-        this.state.updateCarSetup({ revLimit: Number(v) });
-        updateDynoPreview();
-      },
-      (v) => `${v} rpm`
-    );
-
-    this._bindSlider(
-      'sl-torque',
-      'val-torque',
-      (v) => {
-        this.state.updateCarSetup({ maxTorque: Number(v) });
-        updateDynoPreview();
-      },
-      (v) => `${v} kgf·m`
-    );
   }
 
+  _setItemValueText(itemId, text) {
+    const el = document.getElementById(`item-val-${itemId}`);
+    if (el) el.textContent = text;
+  }
+
+  _bindSettingEvents(setup) {
+    // Toggle inline dropdown on row click
+    this.bodyEl.querySelectorAll('[data-toggle-item]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.toggleItem;
+        this.openItemId = this.openItemId === id ? null : id;
+        this.render();
+      });
+    });
+
+    if (!this.openItemId) return;
+    const id = this.openItemId;
+
+    if (id === 'category') {
+      this.bodyEl.querySelectorAll('[data-category]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.state.selectCategory(btn.dataset.category);
+          this.render();
+        });
+      });
+    } else if (id === 'wheel') {
+      this.bodyEl.querySelectorAll('[data-wheel]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.state.updateCarSetup({ wheelId: btn.dataset.wheel });
+          this.render();
+        });
+      });
+    } else if (id === 'bodyColor') {
+      this.bodyEl.querySelectorAll('[data-color]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.state.updateCarSetup({ bodyColor: btn.dataset.color });
+          this.render();
+        });
+      });
+      const picker = document.getElementById('garage-custom-color');
+      picker?.addEventListener('input', (e) => {
+        const hex = e.target.value;
+        this.state.updateCarSetup({ bodyColor: hex });
+        const el = document.getElementById('item-val-bodyColor');
+        if (el) {
+          el.innerHTML = `<span class="garage-color-chip" style="background:${hex}"></span><span>${hex.toUpperCase()}</span>`;
+        }
+        this._updateOverview();
+      });
+    } else if (id === 'tire') {
+      this.bodyEl.querySelectorAll('[data-tire]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.state.updateCarSetup({ tireId: btn.dataset.tire });
+          this.render();
+        });
+      });
+    } else if (id === 'downforce') {
+      const cat = getCategoryById(setup.categoryId);
+      const syncDf = () => {
+        const s = this.state.carSetup;
+        this._setItemValueText('downforce', `${Math.min(s.downforceFront, cat.maxDownforceSetting)} / ${Math.min(s.downforceRear, cat.maxDownforceSetting)}`);
+        this._updateOverview();
+      };
+      this._bindSlider('sl-df-f', 'val-df-f', (v) => { this.state.updateCarSetup({ downforceFront: Number(v) }); syncDf(); });
+      this._bindSlider('sl-df-r', 'val-df-r', (v) => { this.state.updateCarSetup({ downforceRear: Number(v) }); syncDf(); });
+    } else if (id === 'drivetrain') {
+      this.bodyEl.querySelectorAll('[data-drive]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.state.updateCarSetup({ drivetrain: btn.dataset.drive });
+          this.render();
+        });
+      });
+    } else if (id === 'transmission') {
+      this.bodyEl.querySelectorAll('[data-txtype]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const nextTx = btn.dataset.txtype;
+          const patch = { transmissionType: nextTx };
+          if (nextTx === 'CVT') patch.shiftMode = 'AT';
+          this.state.updateCarSetup(patch);
+          this.render();
+        });
+      });
+    } else if (id === 'shiftMode') {
+      this.bodyEl.querySelectorAll('[data-shift]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.state.updateCarSetup({ shiftMode: btn.dataset.shift });
+          this.render();
+        });
+      });
+    } else if (id === 'gearCount') {
+      this.bodyEl.querySelectorAll('[data-gearcount]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const count = Number(btn.dataset.gearcount);
+          this.state.updateCarSetup({ gearCount: count, gearRatios: createDefaultGearRatios(count) });
+          this.render();
+        });
+      });
+    } else if (id === 'gearRatios') {
+      const updateGearLabels = () => {
+        const s = this.state.carSetup;
+        const vs = getVehicleVisualSpec(s.categoryId);
+        this._setItemValueText('gearRatios', `Final ${s.finalDrive.toFixed(2)}`);
+        if (s.transmissionType === 'CVT') {
+          const elCvt = document.getElementById('val-cvt-top');
+          if (elCvt) {
+            const minR = getTransmissionById('CVT').minRatio || 0.58;
+            const kmh = Math.round(((s.revLimit / (minR * s.finalDrive)) * 2 * Math.PI * vs.wheelRadius * 60) / 1000);
+            elCvt.textContent = `理論最高速: ${kmh} km/h`;
+          }
+          return;
+        }
+        for (let i = 0; i < s.gearCount; i++) {
+          const ratio = s.gearRatios[i];
+          const kmh = Math.round(((s.revLimit / (ratio * s.finalDrive)) * 2 * Math.PI * vs.wheelRadius * 60) / 1000);
+          const el = document.getElementById(`val-gear-${i}`);
+          if (el) el.textContent = `${ratio.toFixed(2)} (${kmh})`;
+        }
+      };
+
+      if (setup.transmissionType !== 'CVT') {
+        for (let i = 0; i < setup.gearCount; i++) {
+          this._bindSlider(
+            `sl-gear-${i}`,
+            `val-gear-${i}`,
+            (v) => {
+              const ratios = [...this.state.carSetup.gearRatios];
+              ratios[i] = Number(v);
+              this.state.updateCarSetup({ gearRatios: ratios });
+              updateGearLabels();
+            },
+            (v) => Number(v).toFixed(2)
+          );
+        }
+      }
+      this._bindSlider(
+        'sl-final',
+        'val-final',
+        (v) => {
+          this.state.updateCarSetup({ finalDrive: Number(v) });
+          updateGearLabels();
+        },
+        (v) => Number(v).toFixed(2)
+      );
+    } else if (id === 'tcs') {
+      this.bodyEl.querySelectorAll('[data-tcs]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.state.updateCarSetup({ tcsLevel: Number(btn.dataset.tcs) });
+          this.render();
+        });
+      });
+    } else if (id === 'engineLayout') {
+      this.bodyEl.querySelectorAll('[data-layout]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.state.updateCarSetup({ engineLayout: btn.dataset.layout });
+          this.render();
+        });
+      });
+    } else if (id === 'engineType') {
+      this.bodyEl.querySelectorAll('[data-engine]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const nextEng = getEngineById(btn.dataset.engine);
+          this.state.updateCarSetup({
+            engineTypeId: nextEng.id,
+            revLimit: nextEng.defaultRevLimit,
+            maxTorque: nextEng.defaultTorque,
+          });
+          this.render();
+        });
+      });
+    } else if (id === 'aspiration') {
+      this.bodyEl.querySelectorAll('[data-aspiration]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const nextAsp = btn.dataset.aspiration;
+          const curTurbo = this.state.carSetup.turboType || 'mid';
+          const nextBoost = nextAsp === 'NA' ? 0 : getDefaultBoostBar(nextAsp, curTurbo);
+          this.state.updateCarSetup({ aspiration: nextAsp, boostBar: nextBoost });
+          this.render();
+        });
+      });
+      this.bodyEl.querySelectorAll('[data-turbotype]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const nextTurbo = btn.dataset.turbotype;
+          const tbSpec = getTurboById(nextTurbo);
+          const curBoost = this.state.carSetup.boostBar || tbSpec.defaultBoostBar;
+          const nextBoost = Math.min(tbSpec.maxBoostBar, Math.max(0.2, Math.min(curBoost, tbSpec.maxBoostBar)));
+          this.state.updateCarSetup({
+            aspiration: 'TB',
+            turboType: nextTurbo,
+            boostBar: Math.round((curBoost > tbSpec.maxBoostBar ? tbSpec.maxBoostBar : tbSpec.defaultBoostBar) * 20) / 20 || nextBoost,
+          });
+          this.render();
+        });
+      });
+      if ((setup.aspiration || 'NA') !== 'NA') {
+        this._bindSlider(
+          'sl-boost',
+          'val-boost',
+          (v) => {
+            const val = Number(v);
+            this.state.updateCarSetup({ boostBar: val });
+            const s = this.state.carSetup;
+            const label =
+              s.aspiration === 'SC'
+                ? `SC · ${val.toFixed(2)} bar`
+                : `TB (${getTurboById(s.turboType).name.replace('ターボ', '')}) · ${val.toFixed(2)} bar`;
+            this._setItemValueText('aspiration', label);
+            this._updateOverview();
+          },
+          (v) => `${Number(v).toFixed(2)} bar`
+        );
+      }
+    } else if (id === 'revLimit') {
+      this._bindSlider(
+        'sl-revlimit',
+        'val-revlimit',
+        (v) => {
+          const val = Number(v);
+          this.state.updateCarSetup({ revLimit: val });
+          this._setItemValueText('revLimit', `${val.toLocaleString()} rpm`);
+          this._updateOverview();
+        },
+        (v) => `${Number(v).toLocaleString()} rpm`
+      );
+    } else if (id === 'maxTorque') {
+      this._bindSlider(
+        'sl-torque',
+        'val-torque',
+        (v) => {
+          const val = Number(v);
+          this.state.updateCarSetup({ maxTorque: val });
+          this._setItemValueText('maxTorque', `${val} kgf･m`);
+          this._updateOverview();
+        },
+        (v) => `${v} kgf･m`
+      );
+    } else if (id === 'brakePower') {
+      const cat = getCategoryById(setup.categoryId);
+      const calcBrakeNm = (pct) => Math.round(cat.baseMass * (cat.brakeTorquePerKg || 4.4) * (pct / 100));
+      this._bindSlider(
+        'sl-brake-pct',
+        'val-brake-pct',
+        (v) => {
+          const pct = Math.round(Number(v));
+          this.state.updateCarSetup({ brakePowerPct: pct });
+          const el = document.getElementById('garage-brake-torque-preview');
+          if (el) el.textContent = `最大制動トルク: ${calcBrakeNm(pct).toLocaleString()} N·m`;
+          this._setItemValueText('brakePower', `${pct}%`);
+          this._updateOverview();
+        },
+        (v) => `${Math.round(Number(v))}%`
+      );
+    } else if (id === 'springFreq') {
+      const cat = getCategoryById(setup.categoryId);
+      const layout = ENGINE_LAYOUTS.find((l) => l.id === setup.engineLayout) || ENGINE_LAYOUTS[0];
+      const calcNmm = (freq, ratio) => {
+        const mCorner = (cat.baseMass * ratio) / 2;
+        const kNm = mCorner * (2 * Math.PI * freq) ** 2;
+        return (kNm / 1000).toFixed(1);
+      };
+      const syncSpring = () => {
+        const s = this.state.carSetup;
+        const el = document.getElementById('garage-spring-rate-preview');
+        if (el) {
+          el.textContent = `算出バネ定数: F ${calcNmm(s.frontFreqHz, layout.frontWeightRatio)} / R ${calcNmm(s.rearFreqHz, 1 - layout.frontWeightRatio)} N/mm`;
+        }
+        this._setItemValueText('springFreq', `${s.frontFreqHz.toFixed(1)}Hz / ${s.rearFreqHz.toFixed(1)}Hz`);
+        this._updateOverview();
+      };
+      this._bindSlider('sl-freq-f', 'val-freq-f', (v) => { this.state.updateCarSetup({ frontFreqHz: Number(v) }); syncSpring(); }, (v) => `${Number(v).toFixed(1)} Hz`);
+      this._bindSlider('sl-freq-r', 'val-freq-r', (v) => { this.state.updateCarSetup({ rearFreqHz: Number(v) }); syncSpring(); }, (v) => `${Number(v).toFixed(1)} Hz`);
+    } else if (id === 'toe') {
+      const fmtToe = (deg) => `${deg >= 0 ? '+' : ''}${deg.toFixed(2)}°`;
+      const syncToe = () => {
+        const s = this.state.carSetup;
+        this._setItemValueText('toe', `${fmtToe(s.frontToeDeg)} / ${fmtToe(s.rearToeDeg)}`);
+        this._updateOverview();
+      };
+      this._bindSlider('sl-toe-f', 'val-toe-f', (v) => { this.state.updateCarSetup({ frontToeDeg: Number(v) }); syncToe(); }, (v) => fmtToe(Number(v)));
+      this._bindSlider('sl-toe-r', 'val-toe-r', (v) => { this.state.updateCarSetup({ rearToeDeg: Number(v) }); syncToe(); }, (v) => fmtToe(Number(v)));
+    } else if (id === 'camber') {
+      const syncCam = () => {
+        const s = this.state.carSetup;
+        this._setItemValueText('camber', `${s.frontCamberDeg.toFixed(1)}° / ${s.rearCamberDeg.toFixed(1)}°`);
+        this._updateOverview();
+      };
+      this._bindSlider('sl-cam-f', 'val-cam-f', (v) => { this.state.updateCarSetup({ frontCamberDeg: Number(v) }); syncCam(); }, (v) => `${Number(v).toFixed(1)}°`);
+      this._bindSlider('sl-cam-r', 'val-cam-r', (v) => { this.state.updateCarSetup({ rearCamberDeg: Number(v) }); syncCam(); }, (v) => `${Number(v).toFixed(1)}°`);
+    }
+  }
+
+  _bindSlider(sliderId, valId, onChange, formatter = (v) => v) {
+    const sl = document.getElementById(sliderId);
+    const val = document.getElementById(valId);
+    if (!sl || !val) return;
+    sl.addEventListener('input', (e) => {
+      val.textContent = formatter(e.target.value);
+      onChange(e.target.value);
+    });
+  }
+
+  // ==================== OVERVIEW BOTTOM: ENGINE DYNO CHART ====================
   _drawEngineDynoChart(setup, dyno) {
     const canvas = document.getElementById('garage-dyno-canvas');
     if (!canvas) return;
@@ -691,8 +1200,8 @@ export class GarageModal {
     if (!ctx) return;
 
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const cssW = canvas.clientWidth || 740;
-    const cssH = canvas.clientHeight || 220;
+    const cssW = canvas.clientWidth || 360;
+    const cssH = canvas.clientHeight || 162;
     if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
       canvas.width = Math.round(cssW * dpr);
       canvas.height = Math.round(cssH * dpr);
@@ -701,12 +1210,12 @@ export class GarageModal {
 
     const W = cssW;
     const H = cssH;
-    const padL = 54;
-    const padR = 56;
-    const padT = 22;
-    const padB = 30;
-    const plotW = Math.max(100, W - padL - padR);
-    const plotH = Math.max(80, H - padT - padB);
+    const padL = 36;
+    const padR = 38;
+    const padT = 18;
+    const padB = 22;
+    const plotW = Math.max(80, W - padL - padR);
+    const plotH = Math.max(60, H - padT - padB);
 
     ctx.clearRect(0, 0, W, H);
 
@@ -714,7 +1223,6 @@ export class GarageModal {
     const maxRpm = dyno.maxRpm;
     const rpmSpan = Math.max(1000, maxRpm - minRpm);
 
-    // Compute clean rounded Y-axis ceilings
     const niceCeil = (val) => {
       if (val <= 10) return 10;
       const mag = Math.pow(10, Math.floor(Math.log10(val)));
@@ -734,8 +1242,8 @@ export class GarageModal {
     ctx.fillStyle = 'rgba(13, 20, 34, 0.85)';
     ctx.fillRect(padL, padT, plotW, plotH);
 
-    // Horizontal grid lines (4 intervals) + Left (PS) & Right (kgf·m) axis labels
-    ctx.font = '600 11px Rajdhani, Inter, sans-serif';
+    // Horizontal grid lines + Left (PS) & Right (kgf·m) axis labels
+    ctx.font = '600 9.5px Rajdhani, Inter, sans-serif';
     ctx.lineWidth = 1;
     for (let i = 0; i <= 4; i++) {
       const y = padT + (plotH * i) / 4;
@@ -750,28 +1258,28 @@ export class GarageModal {
       ctx.fillStyle = '#38bdf8';
       ctx.textAlign = 'right';
       ctx.textBaseline = 'middle';
-      ctx.fillText(`${psVal}`, padL - 7, y);
+      ctx.fillText(`${psVal}`, padL - 4, y);
 
       ctx.fillStyle = '#fbbf24';
       ctx.textAlign = 'left';
-      ctx.fillText(tqVal >= 100 ? `${Math.round(tqVal)}` : tqVal.toFixed(1), padL + plotW + 7, y);
+      ctx.fillText(tqVal >= 100 ? `${Math.round(tqVal)}` : tqVal.toFixed(0), padL + plotW + 4, y);
     }
 
     // Axis titles
-    ctx.font = '700 10px Inter, Noto Sans JP, sans-serif';
+    ctx.font = '700 9px Inter, Noto Sans JP, sans-serif';
     ctx.fillStyle = '#38bdf8';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.fillText('PS (馬力)', 4, 4);
+    ctx.fillText('PS', 4, 3);
 
     ctx.fillStyle = '#fbbf24';
     ctx.textAlign = 'right';
-    ctx.fillText('kgf·m (トルク)', W - 4, 4);
+    ctx.fillText('kgf･m', W - 4, 3);
 
     // Vertical RPM grid ticks
-    const rpmStep = rpmSpan > 9000 ? 2000 : 1000;
+    const rpmStep = rpmSpan > 8000 ? 2000 : 1000;
     const firstTick = Math.ceil(minRpm / rpmStep) * rpmStep;
-    ctx.font = '600 11px Rajdhani, Inter, sans-serif';
+    ctx.font = '600 9.5px Rajdhani, Inter, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
     for (let r = firstTick; r <= maxRpm; r += rpmStep) {
@@ -783,11 +1291,8 @@ export class GarageModal {
       ctx.stroke();
 
       ctx.fillStyle = 'rgba(210, 224, 245, 0.72)';
-      ctx.fillText(`${(r / 1000).toFixed(r % 1000 === 0 ? 0 : 1)}k`, x, padT + plotH + 6);
+      ctx.fillText(`${(r / 1000).toFixed(0)}k`, x, padT + plotH + 4);
     }
-    ctx.fillStyle = 'rgba(180, 198, 225, 0.58)';
-    ctx.textAlign = 'right';
-    ctx.fillText('RPM', padL + plotW, padT + plotH + 17);
 
     // Redline marker on right border
     ctx.strokeStyle = 'rgba(230, 25, 46, 0.65)';
@@ -812,7 +1317,7 @@ export class GarageModal {
     ctx.fillStyle = gradPs;
     ctx.fill();
 
-    // Draw Torque curve (Amber)
+    // Torque curve (Amber)
     ctx.beginPath();
     pts.forEach((p, idx) => {
       const x = toX(p.rpm);
@@ -821,10 +1326,10 @@ export class GarageModal {
       else ctx.lineTo(x, y);
     });
     ctx.strokeStyle = '#f59e0b';
-    ctx.lineWidth = 2.4;
+    ctx.lineWidth = 2.0;
     ctx.stroke();
 
-    // Draw Horsepower curve (Cyan)
+    // Horsepower curve (Cyan)
     ctx.beginPath();
     pts.forEach((p, idx) => {
       const x = toX(p.rpm);
@@ -833,186 +1338,33 @@ export class GarageModal {
       else ctx.lineTo(x, y);
     });
     ctx.strokeStyle = '#38bdf8';
-    ctx.lineWidth = 2.6;
+    ctx.lineWidth = 2.2;
     ctx.stroke();
 
-    // Draw Peak Markers (dashed vertical line + glowing dot + callout pill)
-    const drawPeakMarker = (rpm, val, yPos, color, labelText, preferBelow = false) => {
+    // Compact peak dots & markers
+    const drawPeakDot = (rpm, yPos, color) => {
       const x = toX(rpm);
       ctx.save();
-      ctx.setLineDash([4, 4]);
+      ctx.setLineDash([3, 3]);
       ctx.strokeStyle = color;
-      ctx.globalAlpha = 0.55;
-      ctx.lineWidth = 1.2;
+      ctx.globalAlpha = 0.45;
+      ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(x, yPos);
       ctx.lineTo(x, padT + plotH);
       ctx.stroke();
       ctx.restore();
 
-      // Glowing peak dot
       ctx.beginPath();
-      ctx.arc(x, yPos, 4.5, 0, Math.PI * 2);
+      ctx.arc(x, yPos, 3.8, 0, Math.PI * 2);
       ctx.fillStyle = color;
       ctx.fill();
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 1.2;
       ctx.strokeStyle = '#090e1a';
       ctx.stroke();
-
-      // Callout pill positioned cleanly within chart bounds
-      ctx.font = '700 11px Rajdhani, Inter, sans-serif';
-      const tw = ctx.measureText(labelText).width;
-      const boxW = tw + 12;
-      const boxH = 18;
-      let bx = x - boxW * 0.5;
-      bx = Math.max(padL + 3, Math.min(padL + plotW - boxW - 3, bx));
-      let by = preferBelow ? yPos + 10 : yPos - boxH - 9;
-      if (by < padT + 2) by = yPos + 10;
-      if (by + boxH > padT + plotH - 2) by = yPos - boxH - 9;
-
-      ctx.fillStyle = 'rgba(7, 11, 20, 0.88)';
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.roundRect(bx, by, boxW, boxH, 4);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = color;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(labelText, bx + boxW * 0.5, by + boxH * 0.5 + 0.5);
     };
 
-    const yPeakPs = toYPs(dyno.peakPowerPS);
-    const yPeakTq = toYTq(dyno.peakTorqueKgfm);
-    const peaksClose = Math.abs(toX(dyno.peakPowerRpm) - toX(dyno.peakTorqueRpm)) < 120 && Math.abs(yPeakPs - yPeakTq) < 34;
-
-    drawPeakMarker(
-      dyno.peakTorqueRpm,
-      dyno.peakTorqueKgfm,
-      yPeakTq,
-      '#fbbf24',
-      `${dyno.peakTorqueKgfm.toFixed(1)} kgf·m @ ${dyno.peakTorqueRpm.toLocaleString()}`,
-      peaksClose // push torque label below if peaks are visually close
-    );
-    drawPeakMarker(
-      dyno.peakPowerRpm,
-      dyno.peakPowerPS,
-      yPeakPs,
-      '#38bdf8',
-      `${Math.round(dyno.peakPowerPS)} PS @ ${dyno.peakPowerRpm.toLocaleString()}`,
-      false
-    );
-  }
-
-  _renderSuspensionTab(setup) {
-    const cat = getCategoryById(setup.categoryId);
-    const layout = ENGINE_LAYOUTS.find((l) => l.id === setup.engineLayout) || ENGINE_LAYOUTS[0];
-    const calcNmm = (freq, ratio) => {
-      const mCorner = (cat.baseMass * ratio) / 2;
-      const kNm = mCorner * (2 * Math.PI * freq) ** 2;
-      return (kNm / 1000).toFixed(1);
-    };
-
-    const brakePct = Math.round(setup.brakePowerPct ?? 100);
-    const calcBrakeNm = (pct) => Math.round(cat.baseMass * (cat.brakeTorquePerKg || 4.4) * (pct / 100));
-
-    this.bodyEl.innerHTML = `
-      <div class="garage-section">
-        <div class="garage-section-title">
-          <span>ブレーキ性能（制動力調整 50%〜200%）</span>
-          <small id="garage-brake-torque-preview">最大制動トルク: ${calcBrakeNm(brakePct).toLocaleString()} N·m（標準比 ${brakePct}%）</small>
-        </div>
-        <div class="slider-row">
-          <span>ブレーキ性能</span>
-          <input type="range" id="sl-brake-pct" min="50" max="200" step="5" value="${brakePct}" />
-          <span class="slider-val" id="val-brake-pct">${brakePct}%</span>
-        </div>
-      </div>
-
-      <div class="garage-section">
-        <div class="garage-section-title">
-          <span>サスペンション硬さ（固有振動数 Hz 一本化）</span>
-          <small id="garage-spring-rate-preview">算出バネ定数: F ${calcNmm(setup.frontFreqHz, layout.frontWeightRatio)} / R ${calcNmm(setup.rearFreqHz, 1 - layout.frontWeightRatio)} N/mm</small>
-        </div>
-        <div class="slider-row">
-          <span>フロント固有振動数</span>
-          <input type="range" id="sl-freq-f" min="1.2" max="5.5" step="0.1" value="${setup.frontFreqHz.toFixed(1)}" />
-          <span class="slider-val" id="val-freq-f">${setup.frontFreqHz.toFixed(1)} Hz</span>
-        </div>
-        <div class="slider-row">
-          <span>リア固有振動数</span>
-          <input type="range" id="sl-freq-r" min="1.2" max="5.5" step="0.1" value="${setup.rearFreqHz.toFixed(1)}" />
-          <span class="slider-val" id="val-freq-r">${setup.rearFreqHz.toFixed(1)} Hz</span>
-        </div>
-      </div>
-
-      <div class="garage-section">
-        <div class="garage-section-title"><span>アライメント（キャンバー角・トー角）</span></div>
-        <div class="slider-row">
-          <span>フロント キャンバー角</span>
-          <input type="range" id="sl-cam-f" min="-6.0" max="1.0" step="0.1" value="${setup.frontCamberDeg.toFixed(1)}" />
-          <span class="slider-val" id="val-cam-f">${setup.frontCamberDeg.toFixed(1)}°</span>
-        </div>
-        <div class="slider-row">
-          <span>リア キャンバー角</span>
-          <input type="range" id="sl-cam-r" min="-6.0" max="1.0" step="0.1" value="${setup.rearCamberDeg.toFixed(1)}" />
-          <span class="slider-val" id="val-cam-r">${setup.rearCamberDeg.toFixed(1)}°</span>
-        </div>
-        <div class="slider-row">
-          <span>フロント トー角 (-OUT / +IN)</span>
-          <input type="range" id="sl-toe-f" min="-1.00" max="1.00" step="0.05" value="${setup.frontToeDeg.toFixed(2)}" />
-          <span class="slider-val" id="val-toe-f">${setup.frontToeDeg >= 0 ? '+' : ''}${setup.frontToeDeg.toFixed(2)}°</span>
-        </div>
-        <div class="slider-row">
-          <span>リア トー角 (-OUT / +IN)</span>
-          <input type="range" id="sl-toe-r" min="-1.00" max="1.00" step="0.05" value="${setup.rearToeDeg.toFixed(2)}" />
-          <span class="slider-val" id="val-toe-r">${setup.rearToeDeg >= 0 ? '+' : ''}${setup.rearToeDeg.toFixed(2)}°</span>
-        </div>
-      </div>
-    `;
-
-    const updateSpringPreview = () => {
-      const s = this.state.carSetup;
-      const el = document.getElementById('garage-spring-rate-preview');
-      if (el) {
-        el.textContent = `算出バネ定数: F ${calcNmm(s.frontFreqHz, layout.frontWeightRatio)} / R ${calcNmm(s.rearFreqHz, 1 - layout.frontWeightRatio)} N/mm`;
-      }
-    };
-
-    const updateBrakePreview = () => {
-      const pct = Math.round(this.state.carSetup.brakePowerPct ?? 100);
-      const el = document.getElementById('garage-brake-torque-preview');
-      if (el) {
-        el.textContent = `最大制動トルク: ${calcBrakeNm(pct).toLocaleString()} N·m（標準比 ${pct}%）`;
-      }
-    };
-
-    this._bindSlider(
-      'sl-brake-pct',
-      'val-brake-pct',
-      (v) => {
-        this.state.updateCarSetup({ brakePowerPct: Number(v) });
-        updateBrakePreview();
-      },
-      (v) => `${Math.round(Number(v))}%`
-    );
-    this._bindSlider('sl-freq-f', 'val-freq-f', (v) => { this.state.updateCarSetup({ frontFreqHz: Number(v) }); updateSpringPreview(); }, (v) => `${Number(v).toFixed(1)} Hz`);
-    this._bindSlider('sl-freq-r', 'val-freq-r', (v) => { this.state.updateCarSetup({ rearFreqHz: Number(v) }); updateSpringPreview(); }, (v) => `${Number(v).toFixed(1)} Hz`);
-    this._bindSlider('sl-cam-f', 'val-cam-f', (v) => this.state.updateCarSetup({ frontCamberDeg: Number(v) }), (v) => `${Number(v).toFixed(1)}°`);
-    this._bindSlider('sl-cam-r', 'val-cam-r', (v) => this.state.updateCarSetup({ rearCamberDeg: Number(v) }), (v) => `${Number(v).toFixed(1)}°`);
-    this._bindSlider('sl-toe-f', 'val-toe-f', (v) => this.state.updateCarSetup({ frontToeDeg: Number(v) }), (v) => `${Number(v) >= 0 ? '+' : ''}${Number(v).toFixed(2)}°`);
-    this._bindSlider('sl-toe-r', 'val-toe-r', (v) => this.state.updateCarSetup({ rearToeDeg: Number(v) }), (v) => `${Number(v) >= 0 ? '+' : ''}${Number(v).toFixed(2)}°`);
-  }
-
-  _bindSlider(sliderId, valId, onChange, formatter = (v) => v) {
-    const sl = document.getElementById(sliderId);
-    const val = document.getElementById(valId);
-    if (!sl || !val) return;
-    sl.addEventListener('input', (e) => {
-      val.textContent = formatter(e.target.value);
-      onChange(e.target.value);
-    });
+    drawPeakDot(dyno.peakTorqueRpm, toYTq(dyno.peakTorqueKgfm), '#fbbf24');
+    drawPeakDot(dyno.peakPowerRpm, toYPs(dyno.peakPowerPS), '#38bdf8');
   }
 }
