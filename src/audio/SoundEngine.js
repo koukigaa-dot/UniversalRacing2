@@ -726,8 +726,10 @@ export class SoundEngine {
         this.turboOsc.frequency.setTargetAtTime(turboFreq, now, 0.04);
         this.turboGain.gain.setTargetAtTime(turboLevel, now, 0.05);
       } else if (aspiration === 'SC') {
-        const scFreq = Math.min(9500, Math.max(180, (rpm / 60) * 14.5 * doppler));
-        const scLevel = Math.min(0.13, (0.02 + 0.065 * throttle) * Math.max(0.3, maxBoostBar / 1.2) * (1 + (chargerCount - 1) * 0.1));
+        const scOrder = p.scOrderRatio ?? 14.5;
+        const scGainMult = p.scWhineGain ?? 1.0;
+        const scFreq = Math.min(9500, Math.max(160, (rpm / 60) * scOrder * doppler));
+        const scLevel = Math.min(0.24, (0.02 + 0.072 * throttle) * scGainMult * Math.max(0.3, maxBoostBar / 1.0) * (1 + (chargerCount - 1) * 0.1));
         this.turboOsc.frequency.setTargetAtTime(scFreq, now, 0.015);
         this.turboGain.gain.setTargetAtTime(scLevel, now, 0.025);
       } else {

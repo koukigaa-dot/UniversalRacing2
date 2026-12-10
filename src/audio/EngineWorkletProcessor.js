@@ -160,8 +160,33 @@ export class EngineWorkletCore {
     this.formant2Rpm = 1700;
     this.formant2Q = 2.5;
     this.formant2Gain = 0.55;
+    this.formant3Enabled = false;
+    this.formant3Base = 3200;
+    this.formant3Rpm = 2400;
+    this.formant3Q = 2.8;
+    this.formant3Gain = 0;
     this.subBassGain = 0.48;
     this.crackleIntensity = 0.55;
+    this.brapStyle = 'standard';
+    this.brapCutoffRpm = 3400;
+    this.brapCycleAmp = 1.0;
+    this.overrunToneHz = 380;
+    this.overrunRate = 1.0;
+
+    // Harmonic standing-wave tube resonator (for musical V10 5th+7.5th+10th / 4-Rotor / AMG bark)
+    this.harmonicLevel = 0;
+    this.harmonicRpmExp = 1.25;
+    this.harmonicBrightness = 0.75;
+    this.harmonicCount = 0;
+    this.harmonicOrders = new Float32Array(4);
+    this.harmonicGains = new Float32Array(4);
+    this.harmonicPhases = new Float32Array(4);
+
+    // Profile-tunable supercharger whine acoustics (e.g. Hellcat 2.4L twin-screw scream)
+    this.scOrderRatio = 14.5;
+    this.scWhineGain = 1.0;
+    this.scHarmonicMix = 0.30;
+    this.scAirRush = 0.08;
 
     // Acoustic waveguides (exhaust runners + main tailpipe + short asphalt reflection)
     this.pipeA = new DelayLine(2048);
@@ -183,6 +208,7 @@ export class EngineWorkletCore {
     this.svfBody = new SVFilter();
     this.svfFormant1 = new SVFilter();
     this.svfFormant2 = new SVFilter();
+    this.svfFormant3 = new SVFilter();
     this.svfIntake = new SVFilter();
     this.svfNoise = new SVFilter();
     this.svfOverrun = new SVFilter();
@@ -214,9 +240,10 @@ export class EngineWorkletCore {
     this.bovEnv = 0;
     this.bovFlutterPhase = 0;
 
-    // Mechanical Supercharger twin-lobe rotor whine phases (crank-RPM locked!)
+    // Mechanical Supercharger twin-lobe / twin-screw rotor whine phases (crank-RPM locked!)
     this.scPhase1 = 0;
     this.scPhase2 = 0;
+    this.scPhase3 = 0;
     this.scSubPhase = 0;
 
     // Racing straight-cut gearbox whine & X2014 suction fan phases
@@ -274,6 +301,8 @@ export class EngineWorkletCore {
     this.pulseSharpness = p.pulseSharpness ?? 1.6;
     this.rotaryMode = Boolean(p.rotaryMode);
     this.rotaryBrap = p.rotaryBrap ?? 0;
+    this.brapStyle = p.brapStyle || 'standard';
+    this.brapCutoffRpm = p.brapCutoffRpm ?? 3400;
     this.bankDelayMsA = p.bankDelayMsA ?? 2.3;
     this.bankDelayMsB = p.bankDelayMsB ?? 2.8;
     this.tailDelayMs = p.tailDelayMs ?? 4.8;
@@ -281,8 +310,15 @@ export class EngineWorkletCore {
     this.drive = clamp(p.drive ?? 2.6, 1.2, 5.0);
     this.intakeLevel = p.intakeLevel ?? 0.45;
     this.exhaustCrack = p.exhaustCrack ?? 0.55;
+    this.overrunToneHz = p.overrunToneHz ?? 380;
+    this.overrunRate = p.overrunRate ?? 1.0;
     this.turboWhine = p.turboWhine ?? 0;
     this.subBassGain = p.subBassGain ?? 0.45;
+
+    this.scOrderRatio = p.scOrderRatio ?? 14.5;
+    this.scWhineGain = p.scWhineGain ?? 1.0;
+    this.scHarmonicMix = p.scHarmonicMix ?? 0.30;
+    this.scAirRush = p.scAirRush ?? 0.08;
 
     const f0 = (p.formants && p.formants[0]) || { freqBase: 320, freqRpm: 720, q: 2.0, gain: 0.78 };
     const f1 = (p.formants && p.formants[1]) || { freqBase: 1180, freqRpm: 1800, q: 2.6, gain: 0.55 };
@@ -294,6 +330,32 @@ export class EngineWorkletCore {
     this.formant2Rpm = f1.freqRpm;
     this.formant2Q = f1.q;
     this.formant2Gain = f1.gain;
+
+    if (p.formant3 && p.formant3.gain > 0) {
+      this.formant3Enabled = true;
+      this.formant3Base = p.formant3.freqBase ?? 3200;
+      this.formant3Rpm = p.formant3.freqRpm ?? 2400;
+      this.formant3Q = p.formant3.q ?? 2.8;
+      this.formant3Gain = p.formant3.gain;
+    } else {
+      this.formant3Enabled = false;
+      this.formant3Gain = 0;
+    }
+
+    const hr = p.harmonicResonance;
+    if (hr && Array.isArray(hr.orders) && hr.orders.length > 0 && hr.level > 0) {
+      this.harmonicCount = Math.min(4, hr.orders.length);
+      this.harmonicLevel = clamp(hr.level, 0, 0.75);
+      this.harmonicRpmExp = hr.rpmCurveExp ?? 1.25;
+      this.harmonicBrightness = clamp(hr.brightness ?? 0.75, 0, 1.2);
+      for (let i = 0; i < 4; i++) {
+        this.harmonicOrders[i] = i < this.harmonicCount ? hr.orders[i] : 0;
+        this.harmonicGains[i] = i < this.harmonicCount ? (hr.gains?.[i] ?? 0.25) : 0;
+      }
+    } else {
+      this.harmonicCount = 0;
+      this.harmonicLevel = 0;
+    }
   }
 
   setTelemetry(msg) {
@@ -340,6 +402,10 @@ export class EngineWorkletCore {
     const f2 = clamp((this.formant2Base + this.formant2Rpm * rpmFrac + throttle * (isLowRpmEngine ? 190 : 460)) * dop, 200, 11800);
     this.svfFormant1.setParams(f1, this.formant1Q, sr);
     this.svfFormant2.setParams(f2, this.formant2Q, sr);
+    if (this.formant3Enabled) {
+      const f3 = clamp((this.formant3Base + this.formant3Rpm * rpmFrac + throttle * 520) * dop, 400, 14800);
+      this.svfFormant3.setParams(f3, this.formant3Q, sr);
+    }
 
     // Intake airbox / ITB induction resonance opens dramatically with throttle!
     const fIntake = clamp((420 + rpmFrac * 1550 + throttle * 520) * dop, 220, 6800);
@@ -348,7 +414,7 @@ export class EngineWorkletCore {
     // Exhaust gas flow turbulence & overrun pop cavity
     const fNoise = clamp((320 + rpmFrac * 1850 + throttle * 650) * dop, 200, 8200);
     this.svfNoise.setParams(fNoise, 1.1, sr);
-    this.svfOverrun.setParams(clamp((380 + rpmFrac * 420) * dop, 220, 1900), 1.9, sr);
+    this.svfOverrun.setParams(clamp((this.overrunToneHz + rpmFrac * 440) * dop, 180, 2100), 1.9, sr);
 
     // X2014 Suction Fan duct airflow bandpass, Turbo BOV, & Supercharger housing resonance
     if (this.fanSuctionAmt > 0.01) {
@@ -359,8 +425,8 @@ export class EngineWorkletCore {
       this.svfBov.setParams(clamp(bovBase * dop, 900, 8500), 2.3, sr);
     }
     if (this.aspirationMode === 2) {
-      const scCenter = clamp((this.rpm / 60) * 16.5 * dop, 320, 8200);
-      this.svfSc.setParams(scCenter, 2.6, sr);
+      const scCenter = clamp((this.rpm / 60) * this.scOrderRatio * 1.42 * dop, 320, 9800);
+      this.svfSc.setParams(scCenter, 2.35, sr);
     }
   }
 
@@ -442,14 +508,28 @@ export class EngineWorkletCore {
 
       // Rotary peripheral-port idle overlap ("brap-brap-brap")
       let brapGate = 1.0;
-      if (this.rotaryBrap > 0 && rpm < 3400) {
-        const idleAmt = clamp(1 - (rpm - 1050) / 2350, 0, 1);
-        const brapFreq = 7.5 + (rpm / 1000) * 2.4;
+      if (this.rotaryBrap > 0 && rpm < this.brapCutoffRpm) {
+        const idleFloor = Math.max(950, this.idleRpm * 0.9);
+        const idleAmt = clamp(1 - (rpm - idleFloor) / Math.max(600, this.brapCutoffRpm - idleFloor), 0, 1);
+        const brapFreq = (this.brapStyle === 'peripheral' ? 8.2 : 7.5) + (rpm / 1000) * 2.3;
         this.brapLfoPhase += brapFreq * invSr;
-        if (this.brapLfoPhase >= 1) this.brapLfoPhase -= 1;
-        // Asymmetric pulse: brief sharp combustion hit followed by overlap dip
-        const wave = Math.pow(0.5 + 0.5 * Math.cos(this.brapLfoPhase * TWO_PI), 2.2);
-        brapGate = 1.0 - this.rotaryBrap * idleAmt * 0.58 * (1 - wave);
+        if (this.brapLfoPhase >= 1) {
+          this.brapLfoPhase -= 1;
+          this.brapCycleAmp = 0.78 + this._rand01() * 0.44;
+        }
+        if (this.brapStyle === 'peripheral') {
+          // Authentic 787B peripheral-port racing idle: sharp combustion bark + deep misfire-overlap trough!
+          const sharpPulse = Math.exp(-this.brapLfoPhase * 4.8) * this.brapCycleAmp;
+          const secondaryKick = 0.35 * Math.exp(-Math.pow((this.brapLfoPhase - 0.56) * 7.5, 2));
+          const env = clamp(sharpPulse + secondaryKick, 0, 1.35);
+          const thrFade = 1 - clamp(thr * 0.65, 0, 0.65);
+          const depth = this.rotaryBrap * idleAmt * thrFade;
+          brapGate = (1 - depth * 0.72) + depth * 1.25 * env;
+        } else {
+          // Asymmetric pulse: brief sharp combustion hit followed by overlap dip
+          const wave = Math.pow(0.5 + 0.5 * Math.cos(this.brapLfoPhase * TWO_PI), 2.2);
+          brapGate = 1.0 - this.rotaryBrap * idleAmt * 0.58 * (1 - wave);
+        }
       }
 
       // Advance 720-degree 4-stroke cycle phase shifted by acoustic Doppler ratio!
@@ -576,11 +656,11 @@ export class EngineWorkletCore {
       const effCrack = this.exhaustCrack * aspCrackMult;
       if (this.overrunEnergy > 0.14 && effCrack > 0.15 && this.popCooldown <= 0 && thr < 0.14) {
         // Probabilistic rapid crackle/burble firing in hot exhaust manifold
-        const popProb = (12 + 28 * this.overrunEnergy) * effCrack * invSr;
+        const popProb = (12 + 28 * this.overrunEnergy) * effCrack * this.overrunRate * invSr;
         if (this._rand01() < popProb) {
           this.popEnv = (0.35 + this._rand01() * 0.85) * this.overrunEnergy * effCrack;
           this.popDecay = Math.exp(-(24 + this._rand01() * 28) * invSr);
-          this.popCooldown = 0.028 + this._rand01() * 0.055;
+          this.popCooldown = (0.026 + this._rand01() * 0.052) / Math.max(0.6, this.overrunRate);
         }
       }
 
@@ -633,6 +713,40 @@ export class EngineWorkletCore {
       const exhaustBody = this.svfBody.processLP(driven) * 0.72 * bodyBoost;
       const form1 = this.svfFormant1.processBP(driven) * this.formant1Gain * (0.58 + 0.58 * thr);
       const form2 = this.svfFormant2.processBP(driven) * this.formant2Gain * upperFormBoost * (0.42 + 0.82 * thr * (0.45 + 0.55 * rpmFrac));
+      const form3 = this.formant3Enabled
+        ? this.svfFormant3.processBP(driven) * this.formant3Gain * upperFormBoost * (0.28 + 0.86 * thr * (0.35 + 0.65 * rpmFrac))
+        : 0;
+
+      // ==================== HARMONIC STANDING-WAVE TUBE RESONATOR ====================
+      // Captures pure musical exhaust/surge-tank standing-wave overtones (e.g. LFA 1LR 5x+7.5x+10x, R26B 4x+8x+12x)
+      let harmonicSig = 0;
+      if (this.harmonicLevel > 0.001 && this.harmonicCount > 0) {
+        const revHz = (rpm / 60) * dop;
+        let hSum = 0;
+        const bright = this.harmonicBrightness * (0.45 + 0.55 * thr);
+        for (let hi = 0; hi < this.harmonicCount; hi++) {
+          const hFreq = revHz * this.harmonicOrders[hi];
+          if (hFreq < 14200) {
+            let ph = this.harmonicPhases[hi] + hFreq * invSr;
+            if (ph >= 1) ph -= Math.floor(ph);
+            this.harmonicPhases[hi] = ph;
+            const s1 = Math.sin(ph * TWO_PI);
+            const s2 = bright > 0.05 ? Math.sin(ph * TWO_PI * 2.0) * 0.24 * bright : 0;
+            hSum += (s1 + s2) * this.harmonicGains[hi];
+          }
+        }
+        const rpmBlend = Math.pow(clamp(rpmFrac, 0.05, 1.05), this.harmonicRpmExp);
+        const cutScale = this.revCutActive ? 0.24 : 1.0;
+        const pulseSync = 0.78 + 0.22 * Math.min(1.5, Math.abs(tailWave));
+        harmonicSig =
+          fastTanh(hSum * (1.1 + 0.6 * thr)) *
+          this.harmonicLevel *
+          (0.24 + 0.76 * rpmBlend) *
+          (0.32 + 0.68 * thr) *
+          pulseSync *
+          brapGate *
+          cutScale;
+      }
 
       // ==================== INTAKE PLENUM / ITB INDUCTION & COMBUSTION AIR GRIT ====================
       const white = this._rand();
@@ -683,25 +797,30 @@ export class EngineWorkletCore {
         // SUPERCHARGER: crank-locked twin-screw/Roots mechanical whine (instant RPM lock, zero lag!)
         this.turboBoost = 0;
         this.bovEnv = 0;
-        const scBarNorm = clamp((this.maxBoostBar || 0.9) / 1.2, 0.25, 1.35);
-        const scFundamental = clamp((rpm / 60) * 14.5 * dop, 180, 9500);
+        const multiAmt = 1 + ((this.chargerCount || 1) - 1) * 0.14;
+        const scBarNorm = clamp((this.maxBoostBar || 0.9) / 1.0, 0.25, 1.55);
+        const scFundamental = clamp((rpm / 60) * this.scOrderRatio * dop, 140, 9200);
         this.scPhase1 += scFundamental * invSr;
         if (this.scPhase1 >= 1) this.scPhase1 -= 1;
         this.scPhase2 += (scFundamental * 2.004) * invSr;
         if (this.scPhase2 >= 1) this.scPhase2 -= 1;
+        this.scPhase3 += (scFundamental * 3.011) * invSr;
+        if (this.scPhase3 >= 1) this.scPhase3 -= 1;
         this.scSubPhase += (scFundamental * 0.5) * invSr;
         if (this.scSubPhase >= 1) this.scSubPhase -= 1;
 
+        const hMix = this.scHarmonicMix;
         const rawSc =
-          Math.sin(this.scPhase1 * TWO_PI) * 0.65 +
-          Math.sin(this.scPhase2 * TWO_PI) * 0.30 +
-          Math.sin(this.scSubPhase * TWO_PI) * 0.16 +
-          white * 0.08;
-        const scFiltered = this.svfSc.processBP(rawSc) * 1.45 + rawSc * 0.35;
-        // Loud instantaneous mechanical scream on throttle, subtle gear whine even on coast
-        const scLoad = 0.22 + 0.78 * Math.pow(thr, 0.65);
-        const scVol = 0.088 * scBarNorm * scLoad * (0.45 + 0.55 * rpmFrac);
-        fiSig = scFiltered * scVol;
+          Math.sin(this.scPhase1 * TWO_PI) * 0.68 +
+          Math.sin(this.scPhase2 * TWO_PI) * (0.28 + 0.42 * hMix) +
+          Math.sin(this.scPhase3 * TWO_PI) * (0.08 + 0.30 * hMix) +
+          Math.sin(this.scSubPhase * TWO_PI) * 0.14 +
+          white * (this.scAirRush * (0.25 + 0.75 * thr));
+        const scFiltered = this.svfSc.processBP(rawSc) * 1.48 + rawSc * 0.42;
+        // Loud instantaneous twin-screw scream on throttle, subtle gear whine on coast
+        const scLoad = 0.16 + 0.84 * Math.pow(thr, 0.52);
+        const scVol = 0.095 * this.scWhineGain * scBarNorm * multiAmt * scLoad * (0.38 + 0.62 * rpmFrac);
+        fiSig = fastTanh(scFiltered * 1.25) * scVol;
       } else {
         this.turboBoost *= Math.exp(-10 * invSr);
         this.bovEnv *= Math.exp(-15 * invSr);
@@ -740,7 +859,7 @@ export class EngineWorkletCore {
 
       // ==================== FINAL MIX + SUBTLE STEREO BANK & ASPHALT SPACE ====================
       const masterDyn = 0.62 + 0.24 * rpmFrac + 0.26 * thr;
-      const monoCore = (exhaustBody + form1 + form2 + gasGrit + intakeBark) * masterDyn
+      const monoCore = (exhaustBody + form1 + form2 + form3 + harmonicSig + gasGrit + intakeBark) * masterDyn
         + popSignal * 0.42
         + shiftThump
         + fiSig
@@ -769,8 +888,8 @@ export class EngineWorkletCore {
       this.dcPrevInR = sR;
       this.dcPrevOutR = outSampleR;
 
-      outL[n] = outSampleL;
-      outR[n] = outSampleR;
+      outL[n] = clamp(outSampleL, -0.98, 0.98);
+      outR[n] = clamp(outSampleR, -0.98, 0.98);
     }
   }
 }

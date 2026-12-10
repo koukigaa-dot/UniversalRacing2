@@ -117,6 +117,10 @@ class GameApp {
   startGarageRevPreview(engineTypeId, revLimit, setupSnap = null) {
     const s = setupSnap || this.state.carSetup;
     const eng = getEngineById(engineTypeId);
+    const idleHoldSec = eng.category === 'real' ? 0.62 : 0.40;
+    const rampSec = eng.revPreviewRampSec ?? 1.08;
+    const holdRedlineSec = 0.32;
+    const coastSec = 0.95;
     this.sound.unlock();
     this.sound.setVehicleCategory(s.categoryId);
     this.sound.setAspiration(s.aspiration, s.turboType, s.boostBar);
@@ -124,7 +128,10 @@ class GameApp {
     this.sound.setActive(true);
     this.revPreviewState = {
       elapsed: 0,
-      duration: 2.6,
+      idleHoldSec,
+      rampSec,
+      holdRedlineSec,
+      duration: idleHoldSec + rampSec + holdRedlineSec + coastSec,
       idleRpm: eng.idleRpm ?? 1000,
       revLimit,
       engineTypeId,
@@ -620,22 +627,25 @@ class GameApp {
 
     const t = st.elapsed;
     const baseIdle = st.idleRpm ?? 1000;
-    const idleStart = baseIdle * 1.25;
-    const idleEnd = baseIdle * 1.3;
+    const idleStart = baseIdle * 1.04;
+    const idleEnd = baseIdle * 1.12;
+    const tIdleEnd = st.idleHoldSec ?? 0.40;
+    const tRampEnd = tIdleEnd + (st.rampSec ?? 1.08);
+    const tHoldEnd = tRampEnd + (st.holdRedlineSec ?? 0.32);
     let rpm = idleStart;
     let throttle = 0;
-    if (t < 0.35) {
+    if (t < tIdleEnd) {
       rpm = idleStart;
-      throttle = 0.08;
-    } else if (t < 1.45) {
-      const u = (t - 0.35) / 1.1;
-      rpm = idleStart + Math.max(0, st.revLimit - idleStart) * Math.pow(u, 0.85);
+      throttle = 0.04;
+    } else if (t < tRampEnd) {
+      const u = (t - tIdleEnd) / Math.max(0.2, st.rampSec ?? 1.08);
+      rpm = idleStart + Math.max(0, st.revLimit - idleStart) * Math.pow(u, 0.82);
       throttle = 1.0;
-    } else if (t < 1.75) {
+    } else if (t < tHoldEnd) {
       rpm = st.revLimit;
       throttle = 0.95;
     } else {
-      const u = (t - 1.75) / (st.duration - 1.75);
+      const u = (t - tHoldEnd) / Math.max(0.2, st.duration - tHoldEnd);
       rpm = st.revLimit - Math.max(0, st.revLimit - idleEnd) * Math.pow(u, 0.65);
       throttle = 0.0;
     }

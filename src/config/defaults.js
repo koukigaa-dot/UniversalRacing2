@@ -1,5 +1,11 @@
 // Canonical specifications for Universal Racing 2
-// 10 vehicle categories, 24 circuits (27 layouts), 10 tire compounds, 15 engine types
+// 10 vehicle categories, 25 circuits (28 layouts), 10 tire compounds, GeneralEngines (15) + RealEngines
+import { REAL_ENGINE_SPECS, evaluateCustomVeCurve } from './RealEngines.js';
+
+export const ENGINE_CATEGORIES = [
+  { id: 'general', name: 'GeneralEngines', label: '汎用エンジン', desc: '気筒配列別の汎用ベースエンジン' },
+  { id: 'real', name: 'RealEngines', label: '実在エンジン', desc: '実在する名機エンジンの特性・サウンドを再現' },
+];
 
 export const VEHICLE_CATEGORIES = [
   {
@@ -299,10 +305,35 @@ export const SUPERCHARGER_SPEC = {
   spoolDownRate: 24.0,
 };
 
-// 15 Engine Architectures:
+// GeneralEngines: 15 General Engine Architectures
 // Strictly ordered so larger per-cylinder displacement => lower maxRevLimit & lower-RPM torque peak!
 // 500cc (Inline/Flat: 12,000–14,000 rpm) > 654cc (Rotary: 11,000–11,500 rpm) > 750cc (V: 9,000–9,800 rpm) > 900cc (W: 7,000–7,200 rpm) > 1,786cc (I14 Ultra-Low-RPM Monster: 150 rpm)
-export const ENGINE_TYPES = [
+function normalizeEngineSpec(eng, defaultCategory = 'general') {
+  const dispPerCyl = eng.dispPerCyl ?? ENGINE_FAMILY_DISPLACEMENT_CC[eng.family];
+  const totalDispCC = eng.totalDispCC ?? Math.round(dispPerCyl * eng.cylinders);
+  // Torque ceiling (kgf·m) scales cleanly with family per-cylinder displacement & cylinder count
+  const maxTorqueLimit = eng.maxTorqueLimit ?? Math.round((totalDispCC / 1000) * 16.5 * (eng.torqueFactor ?? 1.0));
+  const minTorqueLimit = eng.minTorqueLimit ?? Math.max(8, Math.round(maxTorqueLimit * 0.25));
+  const defaultTorque = eng.defaultTorque ?? Math.round(maxTorqueLimit * 0.68);
+  return {
+    category: defaultCategory,
+    idleRpm: 1000,
+    minRevLimit: 5000,
+    revLimitStep: 100,
+    torqueStep: 1,
+    minDispPerCyl: DISP_PER_CYL_MIN,
+    maxDispPerCyl: DISP_PER_CYL_MAX,
+    gearRatioScale: 1.0,
+    ...eng,
+    dispPerCyl,
+    totalDispCC,
+    minTorqueLimit,
+    maxTorqueLimit,
+    defaultTorque,
+  };
+}
+
+export const GENERAL_ENGINE_TYPES = [
   { id: 'I3', name: '直列3気筒', family: 'inline', cylinders: 3, maxRevLimit: 12000, defaultRevLimit: 9200, naPeakTorqueFrac: 0.76, torqueFactor: 1.0 },
   { id: 'I4', name: '直列4気筒', family: 'inline', cylinders: 4, maxRevLimit: 13000, defaultRevLimit: 9800, naPeakTorqueFrac: 0.77, torqueFactor: 1.0 },
   { id: 'I6', name: '直列6気筒', family: 'inline', cylinders: 6, maxRevLimit: 14000, defaultRevLimit: 10500, naPeakTorqueFrac: 0.78, torqueFactor: 1.0 },
@@ -343,29 +374,11 @@ export const ENGINE_TYPES = [
 
   { id: 'W16', name: 'W型16気筒', family: 'w', cylinders: 16, maxRevLimit: 7200, defaultRevLimit: 6200, naPeakTorqueFrac: 0.46, torqueFactor: 1.0 },
   { id: 'W24', name: 'W型24気筒', family: 'w', cylinders: 24, maxRevLimit: 7000, defaultRevLimit: 6000, naPeakTorqueFrac: 0.44, torqueFactor: 1.0 },
-].map((eng) => {
-  const dispPerCyl = eng.dispPerCyl ?? ENGINE_FAMILY_DISPLACEMENT_CC[eng.family];
-  const totalDispCC = eng.totalDispCC ?? Math.round(dispPerCyl * eng.cylinders);
-  // Torque ceiling (kgf·m) scales cleanly with family per-cylinder displacement & cylinder count
-  const maxTorqueLimit = eng.maxTorqueLimit ?? Math.round((totalDispCC / 1000) * 16.5 * eng.torqueFactor);
-  const minTorqueLimit = eng.minTorqueLimit ?? Math.max(8, Math.round(maxTorqueLimit * 0.25));
-  const defaultTorque = eng.defaultTorque ?? Math.round(maxTorqueLimit * 0.68);
-  return {
-    idleRpm: 1000,
-    minRevLimit: 5000,
-    revLimitStep: 100,
-    torqueStep: 1,
-    minDispPerCyl: DISP_PER_CYL_MIN,
-    maxDispPerCyl: DISP_PER_CYL_MAX,
-    gearRatioScale: 1.0,
-    ...eng,
-    dispPerCyl,
-    totalDispCC,
-    minTorqueLimit,
-    maxTorqueLimit,
-    defaultTorque,
-  };
-});
+].map((eng) => normalizeEngineSpec(eng, 'general'));
+
+export const REAL_ENGINE_TYPES = REAL_ENGINE_SPECS.map((eng) => normalizeEngineSpec(eng, 'real'));
+
+export const ENGINE_TYPES = [...GENERAL_ENGINE_TYPES, ...REAL_ENGINE_TYPES];
 
 export const ENGINE_LAYOUTS = [
   { id: 'front', name: 'フロント (F)', frontWeightRatio: 0.56, desc: '安定したフロント荷重・直進性重視' },
@@ -705,6 +718,35 @@ export function getEngineById(engineId) {
   return ENGINE_TYPES.find((e) => e.id === engineId) || ENGINE_TYPES[0];
 }
 
+export function getEnginesByCategory(categoryId = 'general') {
+  return categoryId === 'real' ? REAL_ENGINE_TYPES : GENERAL_ENGINE_TYPES;
+}
+
+/**
+ * Returns the setup patch applied when switching to an engine.
+ * - RealEngines automatically apply their authentic real-world defaults (displacement, aspiration, boost,
+ *   rev limit, base torque) while remaining 100% freely tunable afterwards.
+ * - GeneralEngines preserve the user's current aspiration/boost setup and update displacement/rev/torque.
+ */
+export function getEngineSelectionPatch(engineId) {
+  const eng = getEngineById(engineId);
+  const patch = {
+    engineTypeId: eng.id,
+    dispPerCyl: eng.dispPerCyl,
+    revLimit: eng.defaultRevLimit,
+    maxTorque: eng.defaultTorque,
+  };
+  if (eng.category === 'real') {
+    const asp = eng.defaultAspiration || 'NA';
+    const turboType = eng.defaultTurboType || 'mid';
+    patch.aspiration = asp;
+    patch.turboType = turboType;
+    patch.chargerCount = eng.defaultChargerCount ?? 1;
+    patch.boostBar = asp === 'NA' ? 0 : (eng.defaultBoostBar ?? getDefaultBoostBar(asp, turboType));
+  }
+  return patch;
+}
+
 /**
  * Computes effective engine limits & displacement characteristics given a custom per-cylinder displacement (cc).
  * Smaller per-cylinder displacement => lighter reciprocating mass => higher rev ceiling & higher-RPM peak;
@@ -769,6 +811,8 @@ export function getEffectiveEngineSpec(setupOrEngineId, dispPerCylOverride = nul
 
   return {
     ...base,
+    baseDispPerCyl: base.dispPerCyl,
+    revScale,
     dispPerCyl,
     totalDispCC,
     minRevLimit,
@@ -816,7 +860,12 @@ function smoothStep(edge0, edge1, x) {
  * Realistic NA Volumetric Efficiency (VE) torque curve normalized so peak = 1.0.
  * Larger per-cylinder displacement yields stronger low-end breathing and an earlier peak/rolloff.
  */
-export function computeBaseNATorqueNorm(engineSpec, rpmFrac) {
+export function computeBaseNATorqueNorm(engineSpec, rpmFrac, rpm = null) {
+  if (Array.isArray(engineSpec.customVeCurve) && engineSpec.customVeCurve.length >= 2 && Number.isFinite(rpm)) {
+    const customVe = evaluateCustomVeCurve(engineSpec.customVeCurve, rpm, engineSpec.revScale ?? 1.0);
+    if (customVe !== null) return customVe;
+  }
+
   const f = Math.max(0, Math.min(1.06, rpmFrac));
   const disp = engineSpec.dispPerCyl || 500;
   // Normalize displacement across [250cc .. 1100cc] -> [0 .. 1]
@@ -899,7 +948,7 @@ export function computeEngineOutputAtRpm(setup, rpm, actualBoostBar = null) {
   // Multi-charger efficiency gain: improved volumetric flow & charge density across 1..4 chargers
   const chargerEffMult = 1 + (count - 1) * 0.12;
 
-  const naNorm = computeBaseNATorqueNorm(eng, f);
+  const naNorm = computeBaseNATorqueNorm(eng, f, rpm);
   const boostBar = actualBoostBar !== null ? Math.max(0, actualBoostBar) : computeTargetBoostBar(setup, rpm);
 
   let boostMult = 1.0;

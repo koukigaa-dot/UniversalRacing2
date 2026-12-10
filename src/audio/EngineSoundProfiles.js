@@ -1,11 +1,13 @@
+import { REAL_ENGINE_SOUND_PROFILES } from './RealEngineSoundProfiles.js';
+
 /**
- * Acoustic & Physical Modeling Synthesis Profiles for all 15 Engine Architectures.
+ * Acoustic & Physical Modeling Synthesis Profiles for GeneralEngines (15) & RealEngines.
  * - firingAnglesDeg / firingBanks: Exact 720-degree 4-stroke cycle firing timings & Left/Right exhaust bank routing
  * - bankDelayMsA / bankDelayMsB / tailDelayMs / pipeFeedback: Exhaust manifold & tailpipe acoustic waveguide geometry
  * - pulseWidthDeg / pulseSharpness / rotaryMode: Cylinder blowdown pressure curve shape
  * - Legacy oscillator orders/waveType preserved for automatic fallback when AudioWorklet is unavailable
  */
-export const ENGINE_SOUND_PROFILES = {
+export const GENERAL_ENGINE_SOUND_PROFILES = {
   I3: {
     name: 'Inline-3',
     orders: [0.75, 1.5, 3.0, 4.5],
@@ -418,6 +420,11 @@ export const ENGINE_SOUND_PROFILES = {
     turboWhine: 0.58,
     exhaustCrack: 0.68,
   },
+};
+
+export const ENGINE_SOUND_PROFILES = {
+  ...GENERAL_ENGINE_SOUND_PROFILES,
+  ...REAL_ENGINE_SOUND_PROFILES,
 };
 
 export function getEngineSoundProfile(engineTypeId) {

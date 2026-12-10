@@ -6,8 +6,10 @@ import {
   DISP_PER_CYL_MAX,
   DISP_PER_CYL_MIN,
   DRIVETRAINS,
+  ENGINE_CATEGORIES,
   ENGINE_LAYOUTS,
-  ENGINE_TYPES,
+  GENERAL_ENGINE_TYPES,
+  REAL_ENGINE_TYPES,
   TCS_LEVELS,
   TIRE_TYPES,
   TRANSMISSION_TYPES,
@@ -22,6 +24,7 @@ import {
   getDefaultBoostBar,
   getEffectiveEngineSpec,
   getEngineById,
+  getEngineSelectionPatch,
   getMaxBoostBar,
   getTireById,
   getTransmissionById,
@@ -53,12 +56,22 @@ function getDriveCode(setup) {
   return 'FR';
 }
 
+function formatTorqueDisplay(val, step = 1) {
+  const n = Number(val) || 0;
+  if (n >= 1000) return Math.round(n).toLocaleString();
+  if (step < 1 || Math.abs(n - Math.round(n)) > 1e-3) {
+    return n.toFixed(1);
+  }
+  return String(Math.round(n));
+}
+
 export class GarageModal {
   constructor(stateManager, onClose, onPreviewRev = null) {
     this.state = stateManager;
     this.onClose = onClose;
     this.onPreviewRev = onPreviewRev;
     this.openItemId = null;
+    this.engineCategoryTab = null; // null => follow active engine's category ('general' | 'real')
     this.isVisible = false;
 
     this.backdrop = document.getElementById('modal-garage');
@@ -96,6 +109,7 @@ export class GarageModal {
     this.isVisible = Boolean(visible);
     this.backdrop.classList.toggle('hidden', !this.isVisible);
     if (this.isVisible) {
+      this.engineCategoryTab = null;
       this._ensurePreviewInit();
       this.render();
       this._resizePreview();
@@ -410,10 +424,11 @@ export class GarageModal {
         </div>
 
         <div class="garage-sum-group">
-          <div class="garage-sum-title">エンジン</div>
+          <div class="garage-sum-title">エンジン${engine.category === 'real' ? ' · REAL' : ''}</div>
           ${kvRow('馬力', `${Math.round(dyno.peakPowerPS).toLocaleString()}ps@${dyno.peakPowerRpm.toLocaleString()}rpm`)}
           ${kvRow('トルク', `${dyno.peakTorqueKgfm >= 1000 ? Math.round(dyno.peakTorqueKgfm).toLocaleString() : dyno.peakTorqueKgfm.toFixed(1)}kgf･m@${dyno.peakTorqueRpm.toLocaleString()}rpm`)}
           <div class="garage-sum-slash">${engine.name} (${(engine.totalDispCC / 1000).toFixed(2)}L) / ${asp}${countSuffix}</div>
+          ${engine.category === 'real' ? `<div class="garage-sum-sub">${engine.manufacturer} · ${engine.vehicleModel}</div>` : ''}
         </div>
 
         <div class="garage-sum-group">
@@ -502,11 +517,15 @@ export class GarageModal {
         title: 'エンジン / ENGINE',
         items: [
           { id: 'engineLayout', label: 'エンジン搭載レイアウト', valueHtml: `${layout.name}` },
-          { id: 'engineType', label: 'エンジン形式', valueHtml: `[${engine.id}] ${engine.name}` },
+          {
+            id: 'engineType',
+            label: 'エンジン形式',
+            valueHtml: `${engine.category === 'real' ? '<span class="engine-cat-pill real">REAL</span>' : '<span class="engine-cat-pill general">GEN</span>'}<span>[${engine.id}] ${engine.name}</span>`,
+          },
           { id: 'dispPerCyl', label: '1気筒当たり排気量', valueHtml: `${engine.dispPerCyl} cc (${(engine.totalDispCC / 1000).toFixed(2)} L)` },
           { id: 'aspiration', label: '吸気形式・過給器', valueHtml: aspValueText },
           { id: 'revLimit', label: 'レブリミット', valueHtml: `${Math.min(setup.revLimit, engine.maxRevLimit).toLocaleString()} rpm` },
-          { id: 'maxTorque', label: 'ベース最大トルク (NA基準)', valueHtml: `${Math.round(setup.maxTorque).toLocaleString()} kgf･m` },
+          { id: 'maxTorque', label: 'ベース最大トルク (NA基準)', valueHtml: `${formatTorqueDisplay(setup.maxTorque, engine.torqueStep)} kgf･m` },
         ],
       },
       {
@@ -757,10 +776,67 @@ export class GarageModal {
             ).join('')}
           </div>`;
 
-      case 'engineType':
+      case 'engineType': {
+        const activeTab = this.engineCategoryTab || (engine.category === 'real' ? 'real' : 'general');
+        const tabBarHtml = `
+          <div class="engine-category-tabs">
+            ${ENGINE_CATEGORIES.map((catSpec) => {
+              const count = catSpec.id === 'real' ? REAL_ENGINE_TYPES.length : GENERAL_ENGINE_TYPES.length;
+              const isActive = activeTab === catSpec.id;
+              return `
+                <button type="button" class="engine-cat-tab ${isActive ? 'active' : ''} ${catSpec.id === 'real' ? 'is-real' : ''}" data-engine-cat="${catSpec.id}">
+                  <strong>${catSpec.name}</strong>
+                  <span>${catSpec.label} (${count})</span>
+                </button>`;
+            }).join('')}
+          </div>`;
+
+        if (activeTab === 'real') {
+          return `
+            ${tabBarHtml}
+            <div class="garage-dropdown-subhead">
+              <span>実車スペックを自動適用・選択後も全項目を自由にチューニング可能</span>
+              ${
+                engine.category === 'real'
+                  ? `<button type="button" id="btn-engine-stock-restore" class="gt-btn-sm" style="padding:3px 9px;font-size:0.74rem;">↺ 実車純正スペックに戻す</button>`
+                  : `<strong>${REAL_ENGINE_TYPES.length} 基収録</strong>`
+              }
+            </div>
+            <div class="option-grid-2 real-engine-grid">
+              ${REAL_ENGINE_TYPES.map((e) => {
+                const stockPatch = getEngineSelectionPatch(e.id);
+                const stockDyno = computeEngineDynoCurve({ ...setup, ...stockPatch }, 80);
+                const aspBadge =
+                  stockPatch.aspiration === 'NA'
+                    ? 'NA'
+                    : `${stockPatch.aspiration} ${Number(stockPatch.boostBar || 0).toFixed(2)} bar`;
+                return `
+                <button type="button" class="choice-btn real-engine-card ${e.id === setup.engineTypeId ? 'active' : ''}" data-engine="${e.id}">
+                  <div class="real-engine-card-top">
+                    <span class="real-engine-maker">${e.manufacturer}</span>
+                    <span class="real-engine-asp">${aspBadge}</span>
+                  </div>
+                  <strong>[${e.id}] ${e.name}</strong>
+                  <div class="real-engine-vehicle">${e.vehicleModel}</div>
+                  <div class="real-engine-stats">
+                    <span>${(e.totalDispCC / 1000).toFixed(2)}L</span>
+                    <span>${Math.round(stockDyno.peakPowerPS).toLocaleString()} PS @ ${stockDyno.peakPowerRpm.toLocaleString()}</span>
+                    <span>${stockDyno.peakTorqueKgfm.toFixed(1)} kgf･m</span>
+                    <span>REV ${e.defaultRevLimit.toLocaleString()}</span>
+                  </div>
+                  <small class="real-engine-desc">${e.summary}</small>
+                </button>`;
+              }).join('')}
+            </div>`;
+        }
+
         return `
+          ${tabBarHtml}
+          <div class="garage-dropdown-subhead">
+            <span>気筒配列別の汎用ベースエンジン (${GENERAL_ENGINE_TYPES.length}種類)</span>
+          </div>
           <div class="option-grid-3">
-            ${ENGINE_TYPES.map(
+            ${GENERAL_ENGINE_TYPES.map(
               (e) => `
               <button type="button" class="choice-btn ${e.id === setup.engineTypeId ? 'active' : ''}" data-engine="${e.id}">
                 <strong>[${e.id}] ${e.name}</strong>
@@ -768,10 +844,12 @@ export class GarageModal {
               </button>`
             ).join('')}
           </div>`;
+      }
 
       case 'dispPerCyl': {
         const minDisp = engine.minDispPerCyl ?? DISP_PER_CYL_MIN;
         const maxDisp = engine.maxDispPerCyl ?? DISP_PER_CYL_MAX;
+        const dispStep = engine.category === 'real' ? 1 : 10;
         return `
           <div class="garage-dropdown-subhead">
             <span>小排気量ほど高回転型 / 大排気量ほど大トルク型に変化</span>
@@ -779,7 +857,7 @@ export class GarageModal {
           </div>
           <div class="slider-row">
             <span>1気筒当たり排気量 (${engine.cylinders}気筒)</span>
-            <input type="range" id="sl-disp-cyl" min="${minDisp}" max="${maxDisp}" step="10" value="${engine.dispPerCyl}" />
+            <input type="range" id="sl-disp-cyl" min="${minDisp}" max="${maxDisp}" step="${dispStep}" value="${engine.dispPerCyl}" />
             <span class="slider-val" id="val-disp-cyl">${engine.dispPerCyl.toLocaleString()} cc</span>
           </div>`;
       }
@@ -863,7 +941,7 @@ export class GarageModal {
           <div class="slider-row">
             <span>ベース最大トルク</span>
             <input type="range" id="sl-torque" min="${engine.minTorqueLimit}" max="${engine.maxTorqueLimit}" step="${tqStep}" value="${tqVal}" />
-            <span class="slider-val" id="val-torque">${Math.round(tqVal).toLocaleString()} kgf･m</span>
+            <span class="slider-val" id="val-torque">${formatTorqueDisplay(tqVal, tqStep)} kgf･m</span>
           </div>`;
       }
 
@@ -957,6 +1035,7 @@ export class GarageModal {
     if (id === 'category') {
       this.bodyEl.querySelectorAll('[data-category]').forEach((btn) => {
         btn.addEventListener('click', () => {
+          this.engineCategoryTab = null;
           this.state.selectCategory(btn.dataset.category);
           this.render();
         });
@@ -1122,17 +1201,24 @@ export class GarageModal {
         });
       });
     } else if (id === 'engineType') {
+      this.bodyEl.querySelectorAll('[data-engine-cat]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.engineCategoryTab = btn.dataset.engineCat === 'real' ? 'real' : 'general';
+          this.render();
+        });
+      });
       this.bodyEl.querySelectorAll('[data-engine]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const nextEng = getEngineById(btn.dataset.engine);
-          this.state.updateCarSetup({
-            engineTypeId: nextEng.id,
-            dispPerCyl: nextEng.dispPerCyl,
-            revLimit: nextEng.defaultRevLimit,
-            maxTorque: nextEng.defaultTorque,
-          });
+          this.engineCategoryTab = nextEng.category === 'real' ? 'real' : 'general';
+          this.state.updateCarSetup(getEngineSelectionPatch(nextEng.id));
           this.render();
         });
+      });
+      const restoreBtn = document.getElementById('btn-engine-stock-restore');
+      restoreBtn?.addEventListener('click', () => {
+        this.state.updateCarSetup(getEngineSelectionPatch(this.state.carSetup.engineTypeId));
+        this.render();
       });
     } else if (id === 'dispPerCyl') {
       this._bindSlider(
@@ -1168,7 +1254,7 @@ export class GarageModal {
           }
           this._setItemValueText('dispPerCyl', `${eff.dispPerCyl.toLocaleString()} cc (${(eff.totalDispCC / 1000).toFixed(2)} L)`);
           this._setItemValueText('revLimit', `${s.revLimit.toLocaleString()} rpm`);
-          this._setItemValueText('maxTorque', `${Math.round(s.maxTorque).toLocaleString()} kgf･m`);
+          this._setItemValueText('maxTorque', `${formatTorqueDisplay(s.maxTorque, eff.torqueStep)} kgf･m`);
           this._updateOverview();
         },
         (v) => `${Math.round(Number(v)).toLocaleString()} cc`
@@ -1236,16 +1322,18 @@ export class GarageModal {
         (v) => `${Number(v).toLocaleString()} rpm`
       );
     } else if (id === 'maxTorque') {
+      const curEff = getEffectiveEngineSpec(setup);
+      const tqStep = curEff.torqueStep ?? 1;
       this._bindSlider(
         'sl-torque',
         'val-torque',
         (v) => {
           const val = Number(v);
           this.state.updateCarSetup({ maxTorque: val });
-          this._setItemValueText('maxTorque', `${Math.round(val).toLocaleString()} kgf･m`);
+          this._setItemValueText('maxTorque', `${formatTorqueDisplay(val, tqStep)} kgf･m`);
           this._updateOverview();
         },
-        (v) => `${Math.round(Number(v)).toLocaleString()} kgf･m`
+        (v) => `${formatTorqueDisplay(Number(v), tqStep)} kgf･m`
       );
     } else if (id === 'brakePower') {
       const cat = getCategoryById(setup.categoryId);

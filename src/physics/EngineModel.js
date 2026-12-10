@@ -286,8 +286,10 @@ export class EngineModel {
       netTorqueKgfm = maxCurveTorqueKgfm * effectiveThrottle - engineDragKgfm * (1 - effectiveThrottle);
     }
 
-    // Engine inertia (higher cylinder count / rotary revs quicker; giant ultra-low-RPM marine engines carry massive rotating inertia)
-    let flywheelInertia = this.engineSpec.family === 'rotary' ? 0.14 : 0.22;
+    // Engine inertia (higher cylinder count / rotary revs quicker; RealEngines use authentic rotating inertia)
+    let flywheelInertia = Number.isFinite(this.engineSpec.flywheelInertia)
+      ? this.engineSpec.flywheelInertia
+      : (this.engineSpec.family === 'rotary' ? 0.14 : 0.22);
     if (this.idleRpm < 500) {
       flywheelInertia = Math.max(0.22, (this.setup.maxTorque * 9.80665) / (Math.max(40, revSpan) * (Math.PI / 30) * 1.35));
     }
