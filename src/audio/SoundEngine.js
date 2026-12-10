@@ -1,3 +1,8 @@
+import {
+  buildExhaustIrData,
+  buildTrackSpaceIrData,
+  createAudioBufferFromIr,
+} from './AcousticImpulseResponses.js';
 import { getEngineSoundProfile } from './EngineSoundProfiles.js';
 
 const SPEED_OF_SOUND_MS = 343.0;
@@ -74,6 +79,15 @@ export class SoundEngine {
     this.workletLoading = false;
     this.workletNode = null;
     this.workletGain = null;
+    this.exhaustIrBuffers = new Map();
+    this.activeIrPreset = null;
+    this.exhaustConvolver = null;
+    this.exhaustIrWetGain = null;
+    this.workletDryGain = null;
+    this.trackSpaceConvolver = null;
+    this.trackSpaceGain = null;
+    this.cameraModeId = 'chase';
+    this.micPerspective = 0;
 
     // Fallback oscillator engine bus
     this.oscs = [];
@@ -121,33 +135,49 @@ export class SoundEngine {
         outputChannelCount: [2],
       });
 
+      // Parallel Direct + Physical Exhaust/Muffler Metal Body Convolver IR!
+      this.workletDryGain = this.ctx.createGain();
+      this.workletDryGain.gain.value = 0.72;
+
+      this.exhaustConvolver = this.ctx.createConvolver();
+      this.exhaustConvolver.normalize = false;
+      this.exhaustIrWetGain = this.ctx.createGain();
+      this.exhaustIrWetGain.gain.value = 0.50;
+
       // Subtle mastering presence & warm cab low-shelf on physical engine bus
       this.workletLowShelf = this.ctx.createBiquadFilter();
       this.workletLowShelf.type = 'lowshelf';
       this.workletLowShelf.frequency.value = 145;
-      this.workletLowShelf.gain.value = 3.0;
+      this.workletLowShelf.gain.value = 2.6;
 
       this.workletPresence = this.ctx.createBiquadFilter();
       this.workletPresence.type = 'peaking';
-      this.workletPresence.frequency.value = 2200;
+      this.workletPresence.frequency.value = 2350;
       this.workletPresence.Q.value = 0.85;
-      this.workletPresence.gain.value = 2.2;
+      this.workletPresence.gain.value = 1.8;
 
       this.workletGain = this.ctx.createGain();
       this.workletGain.gain.value = 0.0001;
 
-      node.connect(this.workletLowShelf);
+      node.connect(this.workletDryGain);
+      this.workletDryGain.connect(this.workletLowShelf);
+
+      node.connect(this.exhaustConvolver);
+      this.exhaustConvolver.connect(this.exhaustIrWetGain);
+      this.exhaustIrWetGain.connect(this.workletLowShelf);
+
       this.workletLowShelf.connect(this.workletPresence);
       this.workletPresence.connect(this.workletGain);
       this.workletGain.connect(this.vehicleBus);
 
       this.workletNode = node;
       this.workletReady = true;
+      this._applyExhaustIrForProfile(this.profile);
 
       // Sync active engine profile immediately and crossfade smoothly from fallback synth to physical AudioWorklet
       this._postWorkletProfile();
       const now = this.ctx.currentTime;
-      this.workletGain.gain.setTargetAtTime(1.05, now, 0.05);
+      this.workletGain.gain.setTargetAtTime(1.06, now, 0.05);
       if (this.fallbackBusGain) {
         this.fallbackBusGain.gain.setTargetAtTime(0.0001, now, 0.05);
       }
@@ -155,6 +185,45 @@ export class SoundEngine {
       console.warn('[SoundEngine] AudioWorklet unavailable, using fallback oscillator synth:', err?.message || err);
     } finally {
       this.workletLoading = false;
+    }
+  }
+
+  _resolveIrPresetForProfile(profile) {
+    if (profile?.irPreset) return profile.irPreset;
+    const id = this.engineTypeId || '';
+    if (id === 'R4' || id === 'R26B') return 'titanium_race';
+    if (id === 'V10' || id === 'V12' || id === 'F6' || id === 'V16' || id === 'W24') return 'titanium_scream';
+    if (id === 'V8' || id === 'W16' || id === 'I14') return 'muscle_deep';
+    return 'sport_balanced';
+  }
+
+  _applyExhaustIrForProfile(profile) {
+    if (!this.ctx || !this.exhaustConvolver) return;
+    const presetId = this._resolveIrPresetForProfile(profile);
+    if (!this.exhaustIrBuffers.has(presetId)) {
+      const data = buildExhaustIrData(presetId, this.ctx.sampleRate);
+      this.exhaustIrBuffers.set(presetId, createAudioBufferFromIr(this.ctx, data));
+    }
+    if (this.activeIrPreset !== presetId) {
+      this.exhaustConvolver.buffer = this.exhaustIrBuffers.get(presetId);
+      this.activeIrPreset = presetId;
+    }
+    if (this.exhaustIrWetGain) {
+      const wet = profile?.irWet ?? 0.50;
+      this.exhaustIrWetGain.gain.setTargetAtTime(wet, this.ctx.currentTime, 0.03);
+    }
+  }
+
+  setCameraMode(cameraModeId) {
+    this.cameraModeId = cameraModeId || 'chase';
+    if (this.cameraModeId === 'hood' || this.cameraModeId === 'bumper') {
+      this.micPerspective = 0.85;
+    } else if (this.cameraModeId === 'replay_tv') {
+      this.micPerspective = 0.14;
+    } else if (this.cameraModeId === 'garage') {
+      this.micPerspective = 0.25;
+    } else {
+      this.micPerspective = 0.0;
     }
   }
 
@@ -280,6 +349,19 @@ export class SoundEngine {
     this.vehicleBus.connect(this.airAbsorptionFilter);
     this.airAbsorptionFilter.connect(this.vehiclePanner);
     this.vehiclePanner.connect(this.compressor);
+
+    // Open-Air Circuit & Pit-Wall Early-Reflection Space Convolver (scales dynamically with camera & distance!)
+    this.trackSpaceConvolver = this.ctx.createConvolver();
+    this.trackSpaceConvolver.normalize = false;
+    this.trackSpaceConvolver.buffer = createAudioBufferFromIr(
+      this.ctx,
+      buildTrackSpaceIrData(this.ctx.sampleRate)
+    );
+    this.trackSpaceGain = this.ctx.createGain();
+    this.trackSpaceGain.gain.value = 0.14;
+    this.vehiclePanner.connect(this.trackSpaceConvolver);
+    this.trackSpaceConvolver.connect(this.trackSpaceGain);
+    this.trackSpaceGain.connect(this.compressor);
 
     // ==================== FALLBACK OSCILLATOR ENGINE BUS ====================
     // Automatically muted to 0 once the physical AudioWorklet finishes initializing
@@ -420,7 +502,8 @@ export class SoundEngine {
 
     if (!this.initialized) return;
 
-    // Update physical AudioWorklet engine profile
+    // Update physical AudioWorklet engine profile & exhaust body convolver IR
+    this._applyExhaustIrForProfile(this.profile);
     this._postWorkletProfile();
 
     // Keep fallback oscillator bus synchronized too
@@ -578,11 +661,19 @@ export class SoundEngine {
       listener.setOrientation?.(fwd.x, fwd.y, fwd.z, up.x, up.y, up.z);
     }
 
-    // 3. Distance-based atmospheric high-frequency air absorption
+    // 3. Distance-based atmospheric high-frequency air absorption + open-air circuit wall reflection!
     const dist = Math.hypot(camPos.x - vehiclePos.x, camPos.y - vehiclePos.y, camPos.z - vehiclePos.z);
     this.sourceDistanceM = dist;
     const airCutoff = Math.max(1500, Math.min(18500, 18500 / (1 + Math.max(0, dist - 7) * 0.042)));
     this.airAbsorptionFilter.frequency.setTargetAtTime(airCutoff, now, 0.03);
+
+    if (this.trackSpaceGain) {
+      const isTv = this.cameraModeId === 'replay_tv';
+      const isCloseCam = this.cameraModeId === 'hood' || this.cameraModeId === 'bumper';
+      const distWet = Math.min(0.44, 0.11 + Math.max(0, dist - 6) * (isTv ? 0.0085 : 0.003));
+      const targetSpace = isCloseCam ? 0.08 : distWet;
+      this.trackSpaceGain.gain.setTargetAtTime(targetSpace, now, 0.05);
+    }
 
     // 4. Radial Doppler pitch multiplier
     const rawDoppler = computeDopplerRatio(vehiclePos, vehicleVel, camPos, cameraFrame.velocity);
@@ -622,6 +713,9 @@ export class SoundEngine {
     }
     if (this.airAbsorptionFilter) {
       this.airAbsorptionFilter.frequency.setTargetAtTime(18500, now, 0.02);
+    }
+    if (this.trackSpaceGain) {
+      this.trackSpaceGain.gain.setTargetAtTime(0.16, now, 0.04);
     }
   }
 
@@ -670,6 +764,7 @@ export class SoundEngine {
         chargerCount,
         boostBar,
         maxBoostBar,
+        micPerspective: this.micPerspective,
         dopplerRatio: doppler,
         snapDoppler: this.snapDopplerNext,
       });

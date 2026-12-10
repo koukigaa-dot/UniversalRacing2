@@ -122,6 +122,7 @@ class GameApp {
     const holdRedlineSec = 0.32;
     const coastSec = 0.95;
     this.sound.unlock();
+    this.sound.setCameraMode('garage');
     this.sound.setVehicleCategory(s.categoryId);
     this.sound.setAspiration(s.aspiration, s.turboType, s.boostBar);
     this.sound.setEngineType(engineTypeId);
@@ -216,6 +217,7 @@ class GameApp {
 
   cycleCameraView() {
     const mode = this.sceneManager.cycleCameraMode();
+    this.sound.setCameraMode(mode.id);
     const session = this.replay.isPlaying() && this.replaySessionConfig
       ? this.replaySessionConfig
       : this.state.getSessionConfig();
@@ -314,6 +316,7 @@ class GameApp {
     this.sound.setVehicleCategory(this.state.carSetup.categoryId);
     this.sound.setAspiration(this.state.carSetup.aspiration, this.state.carSetup.turboType, this.state.carSetup.boostBar);
     this.sound.setEngineType(this.state.carSetup.engineTypeId);
+    this.sound.setCameraMode(this.sceneManager.getCameraMode().id);
     this._loadSessionCircuit(session, this.state.carSetup, false);
 
     // Begin deterministic Replay recording from course-in!
@@ -436,6 +439,7 @@ class GameApp {
     this._loadSessionCircuit(this.replaySessionConfig, initialSetup, true);
 
     const camMode = this.sceneManager.setReplayCameraMode(true);
+    this.sound.setCameraMode(camMode.id);
     this.state.setScreen('driving');
     this.sound.setActive(true);
     this.ui.hud.updateSessionHeader(
