@@ -1,9 +1,7 @@
 import {
-  buildCircuitReverbIrData,
   buildExhaustIrData,
-  buildWallReflectionIrData,
+  buildTrackSpaceIrData,
   createAudioBufferFromIr,
-  resolveCircuitAcousticStyle,
 } from './AcousticImpulseResponses.js';
 import { getEngineSoundProfile } from './EngineSoundProfiles.js';
 
@@ -86,18 +84,8 @@ export class SoundEngine {
     this.exhaustConvolver = null;
     this.exhaustIrWetGain = null;
     this.workletDryGain = null;
-    this.circuitIrBuffers = new Map();
-    this.activeCircuitStyle = 'valley_forest';
-    this.circuitId = 'suzuka';
-    this.circuitSendHP = null;
-    this.circuitSendLP = null;
-    this.circuitReverbSendGain = null;
-    this.circuitReverbConvolver = null;
-    this.circuitReverbOutGain = null;
-    this.wallReflectSendGain = null;
-    this.wallReflectConvolver = null;
-    this.wallReflectOutGain = null;
-    this.transientEchoBoost = 0;
+    this.trackSpaceConvolver = null;
+    this.trackSpaceGain = null;
     this.cameraModeId = 'chase';
     this.micPerspective = 0;
 
@@ -128,7 +116,7 @@ export class SoundEngine {
       this._initPhysicalWorklet();
     }
     if (this.ctx && this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
+      this.ctx.resume().catch(() => { });
     }
   }
 
@@ -249,21 +237,6 @@ export class SoundEngine {
         this.wallReflectSendGain.gain.setTargetAtTime(0.0001, now, 0.03);
       }
     }
-  }
-
-  /**
-   * Switches the circuit-wide outdoor reverb & distant hillside/stadium echo IR to match the loaded venue.
-   */
-  setCircuitAcousticProfile(circuitId) {
-    this.circuitId = circuitId || 'suzuka';
-    const style = resolveCircuitAcousticStyle(this.circuitId);
-    this.activeCircuitStyle = style;
-    if (!this.initialized || !this.ctx || !this.circuitReverbConvolver) return;
-    if (!this.circuitIrBuffers.has(style)) {
-      const data = buildCircuitReverbIrData(style, this.ctx.sampleRate);
-      this.circuitIrBuffers.set(style, createAudioBufferFromIr(this.ctx, data));
-    }
-    this.circuitReverbConvolver.buffer = this.circuitIrBuffers.get(style);
   }
 
   _postWorkletProfile() {
@@ -416,7 +389,7 @@ export class SoundEngine {
     this.activeCircuitStyle = initStyle;
     const initCircuitBuf = createAudioBufferFromIr(
       this.ctx,
-      buildCircuitReverbIrData(initStyle, this.ctx.sampleRate)
+      buildTrackSpaceIrData(this.ctx.sampleRate)
     );
     this.circuitIrBuffers.set(initStyle, initCircuitBuf);
     this.circuitReverbConvolver.buffer = initCircuitBuf;
@@ -431,7 +404,7 @@ export class SoundEngine {
 
     // Layer B: Close Concrete Pit-Wall / Grandstand / Barrier Slapback Reflection (~98 ms)
     this.wallReflectSendGain = this.ctx.createGain();
-    this.wallReflectSendGain.gain.value = 0.0001;
+    this.wallReflectSendGain.gain.value = 0.16;
 
     this.wallReflectConvolver = this.ctx.createConvolver();
     this.wallReflectConvolver.normalize = false;
@@ -610,11 +583,6 @@ export class SoundEngine {
   triggerShiftSound(rpmFrac = 0.7, isDownshift = false) {
     if (!this.initialized || this.muted || !this.active) return;
 
-    // Pulse the circuit-wide echo send on shift bangs & downshift blips so they ring out across the track!
-    if (rpmFrac > 0.35) {
-      this.transientEchoBoost = Math.min(0.45, Math.max(this.transientEchoBoost, 0.22 + rpmFrac * 0.22));
-    }
-
     if (this.workletReady && this.workletNode) {
       // Inject directly into the physical exhaust waveguide so shift bangs resonate inside the exhaust pipe!
       this.workletNode.port.postMessage({
@@ -751,11 +719,19 @@ export class SoundEngine {
       listener.setOrientation?.(fwd.x, fwd.y, fwd.z, up.x, up.y, up.z);
     }
 
-    // 3. Distance-based atmospheric high-frequency air absorption
+    // 3. Distance-based atmospheric high-frequency air absorption + open-air circuit wall reflection!
     const dist = Math.hypot(camPos.x - vehiclePos.x, camPos.y - vehiclePos.y, camPos.z - vehiclePos.z);
     this.sourceDistanceM = dist;
     const airCutoff = Math.max(1500, Math.min(18500, 18500 / (1 + Math.max(0, dist - 7) * 0.042)));
     this.airAbsorptionFilter.frequency.setTargetAtTime(airCutoff, now, 0.03);
+
+    if (this.trackSpaceGain) {
+      const isTv = this.cameraModeId === 'replay_tv';
+      const isCloseCam = this.cameraModeId === 'hood' || this.cameraModeId === 'bumper';
+      const distWet = Math.min(0.44, 0.11 + Math.max(0, dist - 6) * (isTv ? 0.0085 : 0.003));
+      const targetSpace = isCloseCam ? 0.08 : distWet;
+      this.trackSpaceGain.gain.setTargetAtTime(targetSpace, now, 0.05);
+    }
 
     // 4. Radial Doppler pitch multiplier
     const rawDoppler = computeDopplerRatio(vehiclePos, vehicleVel, camPos, cameraFrame.velocity);
@@ -797,10 +773,10 @@ export class SoundEngine {
       this.airAbsorptionFilter.frequency.setTargetAtTime(18500, now, 0.02);
     }
     if (this.circuitReverbSendGain) {
-      this.circuitReverbSendGain.gain.setTargetAtTime(0.0001, now, 0.03);
+      this.circuitReverbSendGain.gain.setTargetAtTime(0.18, now, 0.04);
     }
     if (this.wallReflectSendGain) {
-      this.wallReflectSendGain.gain.setTargetAtTime(0.0001, now, 0.03);
+      this.wallReflectSendGain.gain.setTargetAtTime(0.24, now, 0.04);
     }
   }
 
@@ -917,55 +893,67 @@ export class SoundEngine {
       }
     }
 
-    // ==================== TV FAR-DISTANCE CIRCUIT ECHO & REVERB ====================
-    // Completely OFF for all driving cameras (HOOD/BUMPER/CHASE/REPLAY CHASE), Garage, and close TV shots.
-    // Smoothly ramps in ONLY on TV REPLAY when the vehicle is far away (> 22m) using a stable smoothstep curve!
+    // ==================== DYNAMIC CIRCUIT-WIDE ECHO & TRACKSIDE WALL REFLECTION ====================
+    // Real race-car SPL skyrockets at high RPM & WOT -> open up circuit-wide reverb & wall bounce dynamically!
     if (this.circuitReverbSendGain && this.wallReflectSendGain) {
-      this.transientEchoBoost = Math.max(0, this.transientEchoBoost - dt * 1.45);
+      this.transientEchoBoost = Math.max(0, this.transientEchoBoost - dt * 1.4);
 
+      const isGarage = this.cameraModeId === 'garage';
       const isTv = this.cameraModeId === 'replay_tv';
-      const dist = Math.max(0.5, this.sourceDistanceM || 6.0);
+      const isCloseCam = this.cameraModeId === 'hood' || this.cameraModeId === 'bumper';
 
-      let targetCircuitSend = 0.0001;
-      let targetWallSend = 0.0001;
-      let sendHpHz = 280;
-      let sendLpHz = 6200;
+      // High-RPM acoustic radiation: quiet idle stays intimate, high-RPM scream blasts across the whole venue!
+      const splRadiation = Math.pow(rpmFrac, 1.15) * (0.42 + 0.58 * throttle);
+      const surf = telemetry.surfaceSample;
+      const wallProx = surf
+        ? Math.max(surf.wallProximityLeft || 0, surf.wallProximityRight || 0)
+        : 0;
+      const inPit = Boolean(surf?.inPitLane || surf?.inPitBox);
+      const inMainStraight = Boolean(surf?.inMainStraightZone);
+      const onBridge = Boolean(surf?.isBridge);
 
-      if (isTv && dist > 22) {
-        // Smooth S-curve (smoothstep) over 22m .. 95m so reverb never snaps on/off abruptly!
-        const t = Math.min(1.0, Math.max(0, (dist - 22) / 73));
-        const farCurve = t * t * (3 - 2 * t);
-        const farFieldFade = 1 / (1 + Math.max(0, dist - 180) * 0.0055);
-        // Keep energy scaling gentle (0.72..1.0) so lifting throttle doesn't abruptly kill/toggle the echo!
-        const gentleSpl = 0.72 + 0.28 * Math.pow(rpmFrac, 0.9);
+      let targetCircuitSend;
+      let targetWallSend;
+      let sendLpHz;
 
-        const surf = telemetry.surfaceSample;
-        const inMainStraight = Boolean(surf?.inMainStraightZone);
-
+      if (isGarage) {
+        // Pit-garage dyno bay: crisp concrete reflections + light open paddock air
+        targetCircuitSend = 0.14 + splRadiation * 0.16 + this.transientEchoBoost * 0.35;
+        targetWallSend = 0.24 + splRadiation * 0.18;
+        sendLpHz = 6800;
+      } else if (isTv) {
+        // Trackside spectator / TV broadcast camera: massive sweeping echo across stands & hills!
+        // Scales up as the car blasts away into the distance so the howl lingers across the circuit!
+        const distScale = Math.min(1.0, Math.max(0, (this.sourceDistanceM - 8) / 85));
+        const farFieldFade = 1 / (1 + Math.max(0, this.sourceDistanceM - 180) * 0.006);
         targetCircuitSend =
-          farCurve *
-          (0.76 * gentleSpl + this.transientEchoBoost * 0.28) *
-          (inMainStraight ? 1.10 : 1.0) *
-          farFieldFade;
-
+          (0.36 + splRadiation * 0.36 + distScale * 0.28 + this.transientEchoBoost * 0.55) * farFieldFade;
         targetWallSend =
-          farCurve *
-          (0.12 + (inMainStraight ? 0.14 : 0)) *
-          gentleSpl *
+          (0.14 + wallProx * 0.24 + (inMainStraight ? 0.18 : 0) + (inPit ? 0.22 : 0)) *
+          (0.65 + 0.35 * splRadiation) *
           farFieldFade;
-
-        sendHpHz = 280 - farCurve * 75;
-        sendLpHz = Math.max(2400, 6800 - farCurve * 3400);
+        sendLpHz = Math.max(2600, 7800 - distScale * 3400);
+      } else {
+        // Live driving (CHASE / REPLAY CHASE / HOOD / BUMPER)
+        const camScale = isCloseCam ? 0.72 : 1.0;
+        const venueBoost = inMainStraight ? 0.08 : 0;
+        targetCircuitSend =
+          (0.22 + splRadiation * 0.38 + venueBoost + this.transientEchoBoost * 0.52) * camScale;
+        targetWallSend =
+          (0.08 +
+            wallProx * 0.34 +
+            (inMainStraight ? 0.20 : 0) +
+            (inPit ? 0.30 : 0) +
+            (onBridge ? 0.14 : 0)) *
+          (0.55 + 0.45 * splRadiation) *
+          (isCloseCam ? 0.82 : 1.0);
+        sendLpHz = 6400 + splRadiation * 2200;
       }
 
-      const tau = isTv ? 0.16 : 0.03;
-      this.circuitReverbSendGain.gain.setTargetAtTime(Math.min(0.95, Math.max(0.0001, targetCircuitSend)), now, tau);
-      this.wallReflectSendGain.gain.setTargetAtTime(Math.min(0.55, Math.max(0.0001, targetWallSend)), now, tau);
-      if (this.circuitSendHP) {
-        this.circuitSendHP.frequency.setTargetAtTime(sendHpHz, now, 0.08);
-      }
+      this.circuitReverbSendGain.gain.setTargetAtTime(Math.min(0.95, Math.max(0.04, targetCircuitSend)), now, 0.045);
+      this.wallReflectSendGain.gain.setTargetAtTime(Math.min(0.82, Math.max(0.03, targetWallSend)), now, 0.035);
       if (this.circuitSendLP) {
-        this.circuitSendLP.frequency.setTargetAtTime(sendLpHz, now, 0.08);
+        this.circuitSendLP.frequency.setTargetAtTime(sendLpHz, now, 0.05);
       }
     }
 

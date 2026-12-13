@@ -277,11 +277,6 @@ export class TrackCollider {
     }
 
     const trackSlopeRad = Math.asin(Math.max(-0.45, Math.min(0.45, ty)));
-    const distLeftWall = Math.max(0, leftBarrier - latOffset);
-    const distRightWall = Math.max(0, rightBarrier + latOffset);
-    const wallProximityLeft = Math.max(0, Math.min(1, 1 - distLeftWall / 14));
-    const wallProximityRight = Math.max(0, Math.min(1, 1 - distRightWall / 14));
-    const inMainStraightZone = Boolean(pitRef) || sCur.frac < 0.08 || sCur.frac > 0.90;
 
     return {
       y: surfaceHeightY,
@@ -301,9 +296,6 @@ export class TrackCollider {
       layer: sCur.layer,
       isBridge: sCur.isBridge,
       frac: sCur.frac,
-      wallProximityLeft,
-      wallProximityRight,
-      inMainStraightZone,
       trackHint: { segIdx: bestIdx, layer: sCur.layer },
     };
   }
