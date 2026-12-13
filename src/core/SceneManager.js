@@ -1042,12 +1042,19 @@ export class SceneManager {
     this._prevCamPos.copy(pos);
     this._cameraDidCut = false;
 
+    const activeCamId = this.getCameraMode().id;
+    const isTracksideTv =
+      activeCamId === 'replay_tv' &&
+      this.tvCamShotType !== 'front_chase' &&
+      this.tvCamShotType !== 'side_low_chase';
+
     return {
       position: { x: pos.x, y: pos.y, z: pos.z },
       forward: { x: this._camForward.x, y: this._camForward.y, z: this._camForward.z },
       up: { x: this._camUp.x, y: this._camUp.y, z: this._camUp.z },
       velocity: { x: this._camVelocity.x, y: this._camVelocity.y, z: this._camVelocity.z },
       didCut,
+      isTracksideTv,
     };
   }
 

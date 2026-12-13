@@ -424,7 +424,7 @@ export class SoundEngine {
     this.tvFarEchoConvolver.buffer = initTvIr;
 
     this.tvFarEchoOutGain = this.ctx.createGain();
-    this.tvFarEchoOutGain.gain.value = 0.96;
+    this.tvFarEchoOutGain.gain.value = 0.72;
 
     // Tap post-airAbsorption (pre-HRTF panner) so distant circuit echoes envelop the spectator in wide stereo
     this.airAbsorptionFilter.connect(this.tvFarEchoHP);
@@ -770,28 +770,32 @@ export class SoundEngine {
     if (this.trackSpaceGain) {
       const isTv = this.cameraModeId === 'replay_tv';
       const isCloseCam = this.cameraModeId === 'hood' || this.cameraModeId === 'bumper';
-      const distWet = Math.min(0.44, 0.11 + Math.max(0, dist - 6) * (isTv ? 0.0085 : 0.003));
+      const distWet = Math.min(isTv ? 0.24 : 0.34, 0.11 + Math.max(0, dist - 6) * (isTv ? 0.0035 : 0.003));
       const targetSpace = isCloseCam ? 0.08 : distWet;
       this.trackSpaceGain.gain.setTargetAtTime(targetSpace, now, 0.05);
     }
 
-    // 3b. Dedicated TV Far-Distance Circuit Echo (strictly active ONLY on distant TV REPLAY shots > 22m!)
+    // 3b. Dedicated Trackside TV Circuit Echo:
+    // Active throughout trackside TV shots (fixed curb, static pan, trackside rail, high crane) EVEN when the car
+    // passes close to the lens, kept restrained and natural, and muted on close vehicle-chase / driving cameras.
     if (this.tvFarEchoSendGain) {
-      const isTv = this.cameraModeId === 'replay_tv';
+      const isTracksideTv =
+        this.cameraModeId === 'replay_tv' && cameraFrame.isTracksideTv !== false;
       let targetEchoSend = 0.0001;
       let echoHp = 260;
-      let echoLp = 6200;
+      let echoLp = 5800;
 
-      if (isTv && dist > 22) {
-        const u = Math.min(1.0, Math.max(0, (dist - 22) / 68));
+      if (isTracksideTv) {
+        // Gentle restrained echo even at closest pass (0.16) rising smoothly to 0.38 at distance
+        const u = Math.min(1.0, Math.max(0, (dist - 10) / 80));
         const smooth = u * u * (3 - 2 * u);
         const farFade = 1 / (1 + Math.max(0, dist - 180) * 0.0055);
-        targetEchoSend = Math.max(0.0001, smooth * 0.88 * farFade);
-        echoHp = 260 - smooth * 60;
-        echoLp = 6400 - smooth * 3600;
+        targetEchoSend = Math.max(0.0001, (0.16 + smooth * 0.24) * farFade);
+        echoHp = 270 - smooth * 55;
+        echoLp = 5800 - smooth * 2800;
       }
 
-      const tau = !isTv || cameraFrame.didCut ? 0.04 : 0.16;
+      const tau = !isTracksideTv || cameraFrame.didCut ? 0.04 : 0.16;
       this.tvFarEchoSendGain.gain.setTargetAtTime(targetEchoSend, now, tau);
       if (this.tvFarEchoHP) this.tvFarEchoHP.frequency.setTargetAtTime(echoHp, now, 0.08);
       if (this.tvFarEchoLP) this.tvFarEchoLP.frequency.setTargetAtTime(echoLp, now, 0.08);
