@@ -491,7 +491,7 @@ export class EngineWorkletCore {
 
   setTelemetry(msg) {
     if (Number.isFinite(msg.rpm)) this.targetRpm = clamp(msg.rpm, 10, 24000);
-    if (Number.isFinite(msg.idleRpm)) this.idleRpm = clamp(msg.idleRpm, 5, 3000);
+    if (Number.isFinite(msg.idleRpm)) this.idleRpm = clamp(msg.idleRpm, 5, 5000);
     if (Number.isFinite(msg.revLimit)) this.revLimit = clamp(msg.revLimit, 60, 23000);
     if (Number.isFinite(msg.throttle)) this.targetThrottle = clamp(msg.throttle, 0, 1);
     if (Number.isFinite(msg.speedKmh)) this.targetSpeedKmh = Math.max(0, msg.speedKmh);

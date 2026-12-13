@@ -235,4 +235,58 @@ export const REAL_ENGINE_SOUND_PROFILES = {
     overrunToneHz: 410,
     overrunRate: 1.55,
   },
+
+  /**
+   * RA109E — 3.0L F1 V10 with Real Multi-RPM Sampled Audio Bank (4,000 – 15,000 rpm)
+   * Uses SampledEnginePlayer (seamless equal-power crossfade loops + pitch tracking + Doppler + TV echo)
+   * with physical V10 fallback parameters kept ready during initial buffer decode.
+   */
+  RA109E: {
+    name: 'RA109E (3.0L F1 V10 · Real Sampled)',
+    orders: [2.5, 5.0, 10.0, 15.0],
+    gains: [0.30, 0.72, 0.50, 0.36],
+    waveType: 'v10_scream',
+    detuneCents: [-2, 0, 2, -2],
+    firingAnglesDeg: [0, 72, 144, 216, 288, 360, 432, 504, 576, 648],
+    firingBanks: [0, 1, 0, 1, 0, 1, 0, 1, 0, 1],
+    pulseWidthDeg: 26,
+    pulseSharpness: 3.1,
+    rotaryMode: false,
+    bankDelayMsA: 1.25,
+    bankDelayMsB: 1.30,
+    tailDelayMs: 2.25,
+    runnerSpread: 0.015,
+    runnerFeedback: 0.35,
+    crossoverMix: 0.36,
+    pipeFeedback: 0.55,
+    pipeDispersion: 0.45,
+    intakeLevel: 0.78,
+    subBassGain: 0.24,
+    formants: [
+      { freqBase: 900, freqRpm: 2150, q: 2.8, gain: 0.88 },
+      { freqBase: 2450, freqRpm: 3600, q: 3.1, gain: 0.92 },
+    ],
+    formant3: { freqBase: 4100, freqRpm: 3200, q: 2.9, gain: 0.64 },
+    irPreset: 'titanium_scream',
+    irWet: 0.48,
+    drive: 2.9,
+    rotaryBrap: 0,
+    turboWhine: 0,
+    exhaustCrack: 0.86,
+    overrunToneHz: 680,
+    overrunRate: 1.25,
+    sampleBank: {
+      masterGain: 1.05,
+      // Real-recorded V10 RPM samples (auto-trimmed & equal-power loop-welded on load!)
+      layers: [
+        { rpm: 4000, url: './src/assets/audio/RA109E-V10/V10-4000rpm.mp3', gainScale: 0.80 },
+        { rpm: 6000, url: './src/assets/audio/RA109E-V10/V10-6000rpm_audio.mp3', gainScale: 0.88 },
+        { rpm: 8000, url: './src/assets/audio/RA109E-V10/V10-8000rpm_audio.mp3', gainScale: 0.94 },
+        { rpm: 10000, url: './src/assets/audio/RA109E-V10/V10-10000rpm_audio.mp3', gainScale: 1.00 },
+        { rpm: 12000, url: './src/assets/audio/RA109E-V10/V10-12000rpm_audio.mp3', gainScale: 1.04 },
+        { rpm: 14000, url: './src/assets/audio/RA109E-V10/V10-14000rpm_audio.mp3', gainScale: 1.08 },
+        { rpm: 15000, url: './src/assets/audio/RA109E-V10/V10-15000rpm_audio.mp3', gainScale: 1.12 },
+      ],
+    },
+  },
 };

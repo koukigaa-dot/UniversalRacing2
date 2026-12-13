@@ -6,6 +6,7 @@ import {
   resolveCircuitAcousticStyle,
 } from './AcousticImpulseResponses.js';
 import { getEngineSoundProfile } from './EngineSoundProfiles.js';
+import { SampledEnginePlayer } from './SampledEnginePlayer.js';
 
 const SPEED_OF_SOUND_MS = 343.0;
 
@@ -81,6 +82,8 @@ export class SoundEngine {
     this.workletLoading = false;
     this.workletNode = null;
     this.workletGain = null;
+    this.sampledPlayer = null;
+    this.usingSampledEngine = false;
     this.exhaustIrBuffers = new Map();
     this.activeIrPreset = null;
     this.exhaustConvolver = null;
@@ -184,13 +187,9 @@ export class SoundEngine {
       this.workletReady = true;
       this._applyExhaustIrForProfile(this.profile);
 
-      // Sync active engine profile immediately and crossfade smoothly from fallback synth to physical AudioWorklet
+      // Sync active engine profile immediately and crossfade cleanly according to active synthesis/sampler mode
       this._postWorkletProfile();
-      const now = this.ctx.currentTime;
-      this.workletGain.gain.setTargetAtTime(1.06, now, 0.05);
-      if (this.fallbackBusGain) {
-        this.fallbackBusGain.gain.setTargetAtTime(0.0001, now, 0.05);
-      }
+      this._syncEngineSourceMix();
     } catch (err) {
       console.warn('[SoundEngine] AudioWorklet unavailable, using fallback oscillator synth:', err?.message || err);
     } finally {
@@ -382,6 +381,9 @@ export class SoundEngine {
     this.airAbsorptionFilter.connect(this.vehiclePanner);
     this.vehiclePanner.connect(this.compressor);
 
+    // Real-recorded Multi-RPM Engine Sampler bus (feeds directly into vehicleBus -> 3D spatial, Doppler & TV echo!)
+    this.sampledPlayer = new SampledEnginePlayer(this.ctx, this.vehicleBus);
+
     // Open-Air Circuit & Pit-Wall Early-Reflection Space Convolver (baseline close/driving acoustics)
     this.trackSpaceConvolver = this.ctx.createConvolver();
     this.trackSpaceConvolver.normalize = false;
@@ -565,6 +567,19 @@ export class SoundEngine {
     this._noiseBuffer = noiseBuffer;
   }
 
+  _syncEngineSourceMix() {
+    if (!this.initialized || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const useSampled = Boolean(this.usingSampledEngine && this.sampledPlayer?.ready);
+
+    if (this.workletGain) {
+      this.workletGain.gain.setTargetAtTime(!useSampled && this.workletReady ? 1.06 : 0.0001, now, 0.045);
+    }
+    if (this.fallbackBusGain) {
+      this.fallbackBusGain.gain.setTargetAtTime(!useSampled && !this.workletReady ? 1.0 : 0.0001, now, 0.045);
+    }
+  }
+
   setEngineType(engineTypeId) {
     this.engineTypeId = engineTypeId;
     this.profile = getEngineSoundProfile(engineTypeId);
@@ -574,6 +589,22 @@ export class SoundEngine {
     // Update physical AudioWorklet engine profile & exhaust body convolver IR
     this._applyExhaustIrForProfile(this.profile);
     this._postWorkletProfile();
+
+    // Activate multi-RPM real audio sample bank when provided by the profile (e.g. RA109E)
+    if (this.profile.sampleBank && this.sampledPlayer) {
+      const targetId = engineTypeId;
+      this.usingSampledEngine = false;
+      this._syncEngineSourceMix();
+      this.sampledPlayer.activate(targetId, this.profile.sampleBank, (ok) => {
+        if (this.engineTypeId !== targetId) return;
+        this.usingSampledEngine = Boolean(ok);
+        this._syncEngineSourceMix();
+      });
+    } else {
+      this.usingSampledEngine = false;
+      this.sampledPlayer?.deactivate();
+      this._syncEngineSourceMix();
+    }
 
     // Keep fallback oscillator bus synchronized too
     const wave = this.waves[this.profile.waveType] || this.waves.piston_raspy;
@@ -594,7 +625,7 @@ export class SoundEngine {
   triggerShiftSound(rpmFrac = 0.7, isDownshift = false) {
     if (!this.initialized || this.muted || !this.active) return;
 
-    if (this.workletReady && this.workletNode) {
+    if (!this.usingSampledEngine && this.workletReady && this.workletNode) {
       // Inject directly into the physical exhaust waveguide so shift bangs resonate inside the exhaust pipe!
       this.workletNode.port.postMessage({
         type: 'shift',
@@ -839,7 +870,10 @@ export class SoundEngine {
     const chargerCount = Math.max(1, Math.min(4, Math.round(telemetry.chargerCount ?? 1)));
     const doppler = this.dopplerRatio || 1.0;
 
-    if (this.workletReady && this.workletNode) {
+    if (this.usingSampledEngine && this.sampledPlayer?.ready) {
+      this.sampledPlayer.update(rpm, idleRpm, revLimit, throttle, doppler, dt);
+      this.snapDopplerNext = false;
+    } else if (this.workletReady && this.workletNode) {
       // Stream live vehicle telemetry, forced-induction boost state & Doppler ratio to the 48kHz physical AudioWorklet
       const gearboxWhineAmt = CATEGORY_GEARBOX_WHINE[this.categoryId] ?? 0.1;
       const fanSuctionAmt = this.categoryId === 'fancar' ? 1.0 : 0.0;
