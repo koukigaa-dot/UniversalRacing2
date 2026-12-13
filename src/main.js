@@ -84,6 +84,7 @@ class GameApp {
     const unlockOnce = () => {
       const s = this.replay.isPlaying() && this.replayCurrentSetup ? this.replayCurrentSetup : this.state.carSetup;
       this.sound.unlock();
+      this.sound.setCircuitAcousticProfile(this.state.selectedCircuitId);
       this.sound.setVehicleCategory(s.categoryId);
       this.sound.setAspiration(s.aspiration, s.turboType, s.boostBar);
       this.sound.setEngineType(s.engineTypeId);
@@ -148,6 +149,7 @@ class GameApp {
     const { circuit, layout, weather } = session;
     this.sceneManager.applyWeather(weather);
     this.vehicle.applyWeather(weather);
+    this.sound.setCircuitAcousticProfile(circuit.id);
 
     if (this.activeLayoutId !== layout.id) {
       this.trackData = buildTrackSamples(layout.id);
