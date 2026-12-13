@@ -546,9 +546,9 @@ export class EngineWorkletCore {
       this.svfFormant3.setParams(f3, this.formant3Q, sr);
     }
 
-    // 3. Off-Load Hollow Engine-Braking Pipe Resonance (distinct dry metallic vacuum-pumping cavity!)
-    const fOffLoad = clamp((340 + firingHz * 1.65 + rpmFrac * 920) * dop, 180, 4800);
-    this.svfOffLoad.setParams(fOffLoad, 2.85, sr);
+    // 3. Off-Load Engine-Braking Pipe Resonance (subtle natural coasting character without sudden hollow reverb jumps)
+    const fOffLoad = clamp((340 + firingHz * 1.55 + rpmFrac * 860) * dop, 180, 4400);
+    this.svfOffLoad.setParams(fOffLoad, 1.55, sr);
 
     // 4. Dual-Band Intake Plenum / ITB Induction Resonators (dramatically opens as throttle blade opens!)
     const fIn1 = clamp((280 + rpmFrac * 1080 + throttle * 460) * dop, 180, 4800);
@@ -967,12 +967,13 @@ export class EngineWorkletCore {
         ? this.svfFormant3.processBP(driven) * this.formant3Gain * upperFormBoost * (0.28 + 0.90 * load * (0.34 + 0.66 * rpmFrac))
         : 0;
 
-      // Distinct OFF-LOAD deceleration hollow pipe resonance (comes alive when lifting off throttle at speed!)
+      // Subtle OFF-LOAD deceleration pipe character (smoothly blended without sudden reverberant switching)
       const offLoadSig =
-        this.svfOffLoad.processBP(offLoadSum * 0.85 + dispersed * 0.55 + white * 0.08) *
+        this.svfOffLoad.processBP(offLoadSum * 0.75 + tailRaw * 0.30 + white * 0.06) *
         this.offLoadHollow *
+        0.42 *
         offLoadAmt *
-        (0.45 + 0.65 * rpmFrac);
+        (0.45 + 0.55 * rpmFrac);
 
       // Subtle standing-wave harmonic tube resonance (strictly pulse-envelope & turbulence coupled!)
       let harmonicSig = 0;

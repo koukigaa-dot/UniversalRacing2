@@ -209,6 +209,7 @@ class GameApp {
         this.sound.setVehicleCategory(activeSetup.categoryId);
         this.sound.setAspiration(activeSetup.aspiration, activeSetup.turboType, activeSetup.boostBar);
         this.sound.setEngineType(activeSetup.engineTypeId);
+        this.sound.setCameraMode(this.sceneManager.getCameraMode().id);
         const replayPaused = this.replay.isPlaying() && this.replay.playback?.paused;
         this.sound.setActive(!replayPaused);
       } else if (!this.revPreviewState) {
@@ -506,6 +507,7 @@ class GameApp {
     this.sound.setVehicleCategory(playerSetup.categoryId);
     this.sound.setAspiration(playerSetup.aspiration, playerSetup.turboType, playerSetup.boostBar);
     this.sound.setEngineType(playerSetup.engineTypeId);
+    this.sound.setCameraMode(this.sceneManager.getCameraMode().id);
     this._exitToTitleNow();
   }
 
@@ -734,6 +736,7 @@ class GameApp {
 
       // Attach 3D sound source to the vehicle & update live acoustic Doppler shift relative to active camera!
       if (telemetry && pb && !pb.paused && !pb.finished) {
+        this.sound.setCameraMode(this.sceneManager.getCameraMode().id);
         const camAudio = this.sceneManager.getCameraAudioFrame(dt);
         this.sound.updateSpatial(this.vehicle.root.position, telemetry.worldVel, camAudio, dt);
         this.sound.update(telemetry, weather, dt);
@@ -767,6 +770,7 @@ class GameApp {
       this.ui.mobileControls?.updateVisuals();
       if (telemetry) {
         this.sceneManager.updateCamera(dt, this.vehicle.root, 'driving', telemetry.speedKmh, this.vehicle.visualSpec);
+        this.sound.setCameraMode(this.sceneManager.getCameraMode().id);
         const camAudio = this.sceneManager.getCameraAudioFrame(dt);
         this.sound.updateSpatial(this.vehicle.root.position, telemetry.worldVel, camAudio, dt);
         this.sound.update(telemetry, weather, dt);

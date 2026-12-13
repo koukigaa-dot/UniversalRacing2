@@ -147,14 +147,14 @@ export class SoundEngine {
         outputChannelCount: [2],
       });
 
-      // Parallel Direct + Physical Exhaust/Muffler Metal Body Convolver IR!
+      // Parallel Direct + Physical Exhaust/Muffler Metal Body Convolver IR (tight & dry-dominant!)
       this.workletDryGain = this.ctx.createGain();
-      this.workletDryGain.gain.value = 0.72;
+      this.workletDryGain.gain.value = 0.86;
 
       this.exhaustConvolver = this.ctx.createConvolver();
       this.exhaustConvolver.normalize = false;
       this.exhaustIrWetGain = this.ctx.createGain();
-      this.exhaustIrWetGain.gain.value = 0.50;
+      this.exhaustIrWetGain.gain.value = 0.28;
 
       // Subtle mastering presence & warm cab low-shelf on physical engine bus
       this.workletLowShelf = this.ctx.createBiquadFilter();
@@ -221,13 +221,15 @@ export class SoundEngine {
       this.activeIrPreset = presetId;
     }
     if (this.exhaustIrWetGain) {
-      const wet = profile?.irWet ?? 0.50;
+      const wet = Math.min(0.34, (profile?.irWet ?? 0.50) * 0.52);
       this.exhaustIrWetGain.gain.setTargetAtTime(wet, this.ctx.currentTime, 0.03);
     }
   }
 
   setCameraMode(cameraModeId) {
-    this.cameraModeId = cameraModeId || 'chase';
+    const nextMode = cameraModeId || 'chase';
+    if (this.cameraModeId === nextMode) return;
+    this.cameraModeId = nextMode;
     if (this.cameraModeId === 'hood' || this.cameraModeId === 'bumper') {
       this.micPerspective = 0.85;
     } else if (this.cameraModeId === 'replay_tv') {
@@ -236,6 +238,16 @@ export class SoundEngine {
       this.micPerspective = 0.25;
     } else {
       this.micPerspective = 0.0;
+    }
+    // Immediately mute circuit reverb when leaving TV REPLAY so no lingering tail bleeds into dry cameras!
+    if (this.initialized && this.ctx && this.cameraModeId !== 'replay_tv') {
+      const now = this.ctx.currentTime;
+      if (this.circuitReverbSendGain) {
+        this.circuitReverbSendGain.gain.setTargetAtTime(0.0001, now, 0.03);
+      }
+      if (this.wallReflectSendGain) {
+        this.wallReflectSendGain.gain.setTargetAtTime(0.0001, now, 0.03);
+      }
     }
   }
 
@@ -906,8 +918,8 @@ export class SoundEngine {
     }
 
     // ==================== TV FAR-DISTANCE CIRCUIT ECHO & REVERB ====================
-    // Keep Driving cameras (HOOD/BUMPER/CHASE/REPLAY CHASE), Garage, and close TV flybys completely dry & crisp.
-    // Open up sweeping circuit-wide reverb & distant stand/valley echo ONLY when TV REPLAY camera views the car afar!
+    // Completely OFF for all driving cameras (HOOD/BUMPER/CHASE/REPLAY CHASE), Garage, and close TV shots.
+    // Smoothly ramps in ONLY on TV REPLAY when the vehicle is far away (> 22m) using a stable smoothstep curve!
     if (this.circuitReverbSendGain && this.wallReflectSendGain) {
       this.transientEchoBoost = Math.max(0, this.transientEchoBoost - dt * 1.45);
 
@@ -919,43 +931,41 @@ export class SoundEngine {
       let sendHpHz = 280;
       let sendLpHz = 6200;
 
-      if (isTv && dist > 16) {
-        // Smooth ramp strictly for far-distance TV camera: 0 at <=16m -> opens cleanly from 20m..85m+
-        const farNorm = Math.min(1.0, (dist - 16) / 68);
-        const farCurve = Math.pow(farNorm, 1.15);
+      if (isTv && dist > 22) {
+        // Smooth S-curve (smoothstep) over 22m .. 95m so reverb never snaps on/off abruptly!
+        const t = Math.min(1.0, Math.max(0, (dist - 22) / 73));
+        const farCurve = t * t * (3 - 2 * t);
         const farFieldFade = 1 / (1 + Math.max(0, dist - 180) * 0.0055);
-        const splRadiation = Math.pow(rpmFrac, 1.15) * (0.42 + 0.58 * throttle);
+        // Keep energy scaling gentle (0.72..1.0) so lifting throttle doesn't abruptly kill/toggle the echo!
+        const gentleSpl = 0.72 + 0.28 * Math.pow(rpmFrac, 0.9);
 
         const surf = telemetry.surfaceSample;
         const inMainStraight = Boolean(surf?.inMainStraightZone);
-        const wallProx = surf
-          ? Math.max(surf.wallProximityLeft || 0, surf.wallProximityRight || 0)
-          : 0;
 
         targetCircuitSend =
           farCurve *
-          (0.46 + splRadiation * 0.44 + this.transientEchoBoost * 0.48) *
-          (inMainStraight ? 1.12 : 1.0) *
+          (0.76 * gentleSpl + this.transientEchoBoost * 0.28) *
+          (inMainStraight ? 1.10 : 1.0) *
           farFieldFade;
 
-        // Subtle distant grandstand/pit-wall bounce mixed into the far TV echo
         targetWallSend =
           farCurve *
-          (0.08 + (inMainStraight ? 0.16 : 0) + wallProx * 0.14) *
-          (0.55 + 0.45 * splRadiation) *
+          (0.12 + (inMainStraight ? 0.14 : 0)) *
+          gentleSpl *
           farFieldFade;
 
-        sendHpHz = 280 - farCurve * 75; // 280 Hz -> 205 Hz far away
-        sendLpHz = Math.max(2400, (6600 + splRadiation * 1200) - farCurve * 3400);
+        sendHpHz = 280 - farCurve * 75;
+        sendLpHz = Math.max(2400, 6800 - farCurve * 3400);
       }
 
-      this.circuitReverbSendGain.gain.setTargetAtTime(Math.min(0.95, Math.max(0.0001, targetCircuitSend)), now, 0.045);
-      this.wallReflectSendGain.gain.setTargetAtTime(Math.min(0.65, Math.max(0.0001, targetWallSend)), now, 0.04);
+      const tau = isTv ? 0.16 : 0.03;
+      this.circuitReverbSendGain.gain.setTargetAtTime(Math.min(0.95, Math.max(0.0001, targetCircuitSend)), now, tau);
+      this.wallReflectSendGain.gain.setTargetAtTime(Math.min(0.55, Math.max(0.0001, targetWallSend)), now, tau);
       if (this.circuitSendHP) {
-        this.circuitSendHP.frequency.setTargetAtTime(sendHpHz, now, 0.05);
+        this.circuitSendHP.frequency.setTargetAtTime(sendHpHz, now, 0.08);
       }
       if (this.circuitSendLP) {
-        this.circuitSendLP.frequency.setTargetAtTime(sendLpHz, now, 0.05);
+        this.circuitSendLP.frequency.setTargetAtTime(sendLpHz, now, 0.08);
       }
     }
 
